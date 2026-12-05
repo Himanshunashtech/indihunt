@@ -1,7 +1,7 @@
 import { NextRequest } from 'next/server';
 import { createServerSupabaseClient } from '@/lib/supabase/server';
 import { getCachedData, setCachedData } from '@/lib/redis';
-import { apiSuccessSecure, apiFailure } from '@/lib/api/response';
+import { apiSuccessSecure, apiFailure, PUBLIC_CACHE_HEADERS } from '@/lib/api/response';
 
 export const dynamic = 'force-dynamic';
 
@@ -11,7 +11,7 @@ export async function GET(_request: NextRequest) {
     const cachedStats = await getCachedData<any>(cacheKey);
 
     if (cachedStats) {
-      return apiSuccessSecure(cachedStats);
+      return apiSuccessSecure(cachedStats, 200, PUBLIC_CACHE_HEADERS);
     }
 
     const supabase = await createServerSupabaseClient();
@@ -56,7 +56,7 @@ export async function GET(_request: NextRequest) {
 
     await setCachedData(cacheKey, resultStats, 600);
 
-    return apiSuccessSecure(resultStats);
+    return apiSuccessSecure(resultStats, 200, PUBLIC_CACHE_HEADERS);
   } catch (error: any) {
     return apiFailure(error?.message || 'Failed to fetch pulse stats', 500);
   }

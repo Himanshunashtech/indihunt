@@ -2,7 +2,7 @@ import { NextRequest } from 'next/server';
 import { createServerSupabaseClient } from '@/lib/supabase/server';
 import { getCachedData, setCachedData, invalidateCache, invalidateCachePattern } from '@/lib/redis';
 import { bumpFeedVersion } from '@/lib/cache';
-import { apiSuccessSecure, apiFailure } from '@/lib/api/response';
+import { apiSuccessSecure, apiFailure, PUBLIC_CACHE_HEADERS } from '@/lib/api/response';
 import { checkContentViolation, getProductSlug } from '@/lib/supabase';
 import { revalidateTag } from 'next/cache';
 
@@ -67,7 +67,7 @@ export async function GET(request: NextRequest) {
     const cacheKey = targetProductId ? `comments:product:${targetProductId}` : `comments:thread:${threadId}`;
     const cached = await getCachedData<any[]>(cacheKey);
     if (cached) {
-      return apiSuccessSecure(cached, 200, NO_CACHE_HEADERS);
+      return apiSuccessSecure(cached, 200, PUBLIC_CACHE_HEADERS);
     }
 
     let query = supabase.from('comments').select('*, user:profiles(id, username, full_name, avatar_url, headline, karma_points, is_maker)');
@@ -89,7 +89,7 @@ export async function GET(request: NextRequest) {
       await setCachedData(`comments:product:${productId}`, list, 120);
     }
 
-    return apiSuccessSecure(list, 200, NO_CACHE_HEADERS);
+    return apiSuccessSecure(list, 200, PUBLIC_CACHE_HEADERS);
   } catch (error: any) {
     return apiFailure(error?.message || 'Failed to fetch comments', 500);
   }

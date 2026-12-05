@@ -3,7 +3,7 @@ import type { Metadata } from "next";
 import { getPaginatedProducts, Product, getProductSlug } from "@/lib/supabase";
 import CategoryPageClient from "./CategoryPageClient";
 
-export const revalidate = 60; // ISR: Revalidate page data every 60 seconds
+export const revalidate = 3600; // ISR: Revalidate category pages every 1 hour to minimize background Worker CPU & revalidation errors
 export const dynamicParams = true;
 
 const SITE_URL = "https://indihunt.in";

@@ -13,7 +13,7 @@ import {
 } from "@/lib/supabase";
 import HomePageClient from "./HomePageClient";
 
-export const revalidate = 60; // ISR: Revalidate cached page data every 60s
+export const revalidate = 300; // ISR: Revalidate cached page data every 5 minutes
 export const preferredRegion = ["bom1", "sin1", "iad1", "cle1"]; // Function region next to database
 
 const SITE_URL = "https://indihunt.in";
@@ -216,9 +216,9 @@ export default async function Home() {
       </div>
 
       <HomePageClient
-        initialProducts={products}
-        initialThreads={threads}
-        initialTopHunters={topHunters}
+        initialProducts={initialVisibleProducts}
+        initialThreads={initialVisibleThreads}
+        initialTopHunters={initialVisibleTopHunters}
         initialBillboardAds={billboardAds}
         initialPromotedProducts={promotedProductsResolved}
         initialPulseStats={initialPulseStats}

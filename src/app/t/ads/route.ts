@@ -3,7 +3,7 @@ import { createAdminSupabaseClient } from '@/lib/supabase/admin';
 import { createServerSupabaseClient } from '@/lib/supabase/server';
 import { redis, getCachedData, setCachedData } from '@/lib/redis';
 import { cached } from '@/lib/cache';
-import { apiSuccessSecure, apiFailure } from '@/lib/api/response';
+import { apiSuccessSecure, apiFailure, PUBLIC_CACHE_HEADERS } from '@/lib/api/response';
 
 export const dynamic = 'force-dynamic';
 
@@ -161,7 +161,7 @@ export async function GET(request: NextRequest) {
     }
     adToReturn.destination_url = destination;
 
-    return apiSuccessSecure({ ad: adToReturn });
+    return apiSuccessSecure({ ad: adToReturn }, 200, PUBLIC_CACHE_HEADERS);
   } catch (err: any) {
     return apiFailure(err?.message || 'Internal Server Error', 500);
   }

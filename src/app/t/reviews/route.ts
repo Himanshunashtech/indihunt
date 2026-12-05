@@ -1,7 +1,7 @@
 import { NextRequest } from 'next/server';
 import { createServerSupabaseClient } from '@/lib/supabase/server';
 import { getCachedData, setCachedData, invalidateCache } from '@/lib/redis';
-import { apiSuccessSecure, apiFailure } from '@/lib/api/response';
+import { apiSuccessSecure, apiFailure, PUBLIC_CACHE_HEADERS } from '@/lib/api/response';
 import { checkContentViolation } from '@/lib/supabase';
 import { revalidateTag } from 'next/cache';
 
@@ -36,7 +36,7 @@ export async function GET(request: NextRequest) {
 
     const cacheKey = `reviews:product:${productId}`;
     const cached = await getCachedData<any[]>(cacheKey);
-    if (cached) return apiSuccessSecure(cached, 200, NO_CACHE_HEADERS);
+    if (cached) return apiSuccessSecure(cached, 200, PUBLIC_CACHE_HEADERS);
 
     const supabase = await createServerSupabaseClient();
     const { data, error } = await supabase
@@ -49,7 +49,7 @@ export async function GET(request: NextRequest) {
 
     const list = data || [];
     await setCachedData(cacheKey, list, 300);
-    return apiSuccessSecure(list, 200, NO_CACHE_HEADERS);
+    return apiSuccessSecure(list, 200, PUBLIC_CACHE_HEADERS);
   } catch (error: any) {
     return apiFailure(error?.message || 'Failed to fetch reviews', 500);
   }

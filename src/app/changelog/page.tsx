@@ -72,6 +72,37 @@ interface ChangelogItem {
 
 const CHANGELOG: ChangelogItem[] = [
   {
+    version: "v8.13.0",
+    date: "December 2026",
+    title: "IndiHunt Remote MCP Server (Model Context Protocol)",
+    summary: "Launched IndiHunt's official Streamable HTTP MCP Server at /mcp so AI assistants (Claude, ChatGPT, Cursor, Antigravity) can directly query IndiHunt's verified software catalog, rankings, reviews, and alternatives via structured JSON-RPC 2.0 tools.",
+    icon: Sparkles,
+    iconColor: "text-purple-400",
+    iconBg: "bg-purple-500/10",
+    tags: ["New Feature", "AI", "Architecture"],
+    features: [
+      { icon: Zap, text: "5 Live MCP Tools at /mcp: search_products, get_product, get_top_products, get_product_alternatives, and list_categories backed by indexed Supabase queries and Redis caching." },
+      { icon: Sparkles, text: "AI Agent Discovery: Updated /llm.txt to advertise the https://indihunt.in/mcp endpoint and allowed MCP clients through middleware with per-IP rate limiting." },
+    ],
+    highlight: true,
+  },
+  {
+    version: "v8.12.0",
+    date: "December 2026",
+    title: "200K+ Scale Architecture: R2 Edge Caching, Zero-Fetch SSR & Indexed Lookups",
+    summary: "Upgraded IndiHunt for high-velocity launch scale (500+ daily / 200K+ yearly products) on Cloudflare Workers: enabled OpenNext R2 Incremental & Regional Cache, added CDN s-maxage headers to public GET APIs, eliminated SSR HTTP self-fetches and redundant home mount requests, wired O(1) indexed slug lookups, and added Migration 112 for thread slugs and keyset cursor indexes.",
+    icon: Zap,
+    iconColor: "text-orange-400",
+    iconBg: "bg-orange-500/10",
+    tags: ["Performance", "Architecture", "Database"],
+    features: [
+      { icon: Zap, text: "OpenNext R2 Regional Cache: Configured indihunt-next-cache R2 bucket with long-lived regional caching so ISR pages serve from Cloudflare's edge with minimal Worker invocations." },
+      { icon: TrendingUp, text: "CDN-Cached Public APIs & 0-Call Home Load: Added PUBLIC_CACHE_HEADERS (s-maxage=300) to /t/products, /t/billboards, and /t/stats/pulse, and skipped redundant mount fetches when SSR data is present." },
+      { icon: Database, text: "Indexed O(1) Slug Lookups & Direct SSR: Wired products.slug (Migration 100) into getProductByIdRaw, eliminated IndiHunt-SSR HTTP self-fetches, and added Migration 112 for threads.slug, cursor pagination indexes, and fast pulse stats RPC." },
+    ],
+    highlight: true,
+  },
+  {
     version: "v8.11.0",
     date: "November 2026",
     title: "Google Search Console Soft 404 Resolution & SSR Archive Optimization",

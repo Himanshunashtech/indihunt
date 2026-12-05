@@ -207,16 +207,18 @@ export async function GET(request: NextRequest) {
       }));
     }
 
+    const cacheHeaders = !userId ? PUBLIC_CACHE_HEADERS : undefined;
+
     if (isPaginated) {
       return apiSuccessSecure({
         products,
         totalCount: count ?? products.length,
         page,
         limit,
-      }, 200);
+      }, 200, cacheHeaders);
     }
 
-    return apiSuccessSecure(products, 200);
+    return apiSuccessSecure(products, 200, cacheHeaders);
   } catch (error: any) {
     return apiFailure(error?.message || 'Failed to fetch products', 500);
   }

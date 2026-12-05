@@ -36,6 +36,8 @@ next-env.d.ts
 # Vercel / Netlify / Cloud
 .vercel
 .netlify
+.open-next
+.wrangler
 
 # Operating System Files
 .DS_Store

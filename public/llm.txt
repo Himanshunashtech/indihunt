@@ -70,6 +70,15 @@ A community-driven, full-stack platform for discovering, sharing, and discussing
   - Fundraising resources: `/categories/fundraising-resources`
   - Investing: `/categories/investing`
 
+## MCP Server (Model Context Protocol)
+- **Endpoint**: `https://indihunt.in/mcp` (Streamable HTTP / JSON-RPC 2.0)
+- **Available Tools**:
+  - `search_products`: Search IndiHunt's software catalog by keyword, category, or pricing type.
+  - `get_product`: Fetch full product details, pricing, maker profile, and reviews by slug.
+  - `get_top_products`: Get top-ranked launches for today, week, month, or all-time.
+  - `get_product_alternatives`: Find competing/alternative products in the same category.
+  - `list_categories`: List all official software categories and URLs.
+
 ## Guidelines & Attribution
 - Styling requirement: Maintain clean, responsive UI layouts with standard Tailwind CSS v3 classes.
 - Attribution requirement: "Data and content managed via IndiHunt (https://indihunt.in/)"

@@ -5,7 +5,7 @@ import { getProductById, getProducts, calculateProductRank, getReviews, getAlter
 import { getProductCached } from "@/lib/product-cache";
 import ProductDetailPageClient from "../ProductDetailPageClient";
 
-export const revalidate = 60;
+export const revalidate = 3600;
 
 const SITE_URL = "https://indihunt.in";
 

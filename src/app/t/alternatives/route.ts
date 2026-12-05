@@ -1,7 +1,7 @@
 import { NextRequest } from 'next/server';
 import { createServerSupabaseClient } from '@/lib/supabase/server';
 import { getCachedData, setCachedData, invalidateCache } from '@/lib/redis';
-import { apiSuccessSecure, apiFailure } from '@/lib/api/response';
+import { apiSuccessSecure, apiFailure, PUBLIC_CACHE_HEADERS } from '@/lib/api/response';
 
 export const dynamic = 'force-dynamic';
 
@@ -27,7 +27,7 @@ export async function GET(request: NextRequest) {
         const votedIds = new Set((votes || []).map((v: any) => v.alternative_id));
         return apiSuccessSecure(cached.map((a: any) => ({ ...a, has_voted: votedIds.has(a.id) })));
       }
-      return apiSuccessSecure(cached);
+      return apiSuccessSecure(cached, 200, PUBLIC_CACHE_HEADERS);
     }
 
     const supabase = await createServerSupabaseClient();
@@ -51,7 +51,7 @@ export async function GET(request: NextRequest) {
       return apiSuccessSecure(list.map((a: any) => ({ ...a, has_voted: votedIds.has(a.id) })));
     }
 
-    return apiSuccessSecure(list);
+    return apiSuccessSecure(list, 200, PUBLIC_CACHE_HEADERS);
   } catch (error: any) {
     return apiFailure(error?.message || 'Failed to fetch alternatives', 500);
   }

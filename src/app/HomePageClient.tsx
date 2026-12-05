@@ -21,6 +21,7 @@ import {
 } from "@/lib/supabase";
 import { useLiveEvents } from "@/hooks/useLiveEvents";
 import { FeedTabType } from "@/components/home/feed/FeedHeader";
+import { McpAnnouncementBanner } from "@/components/home/McpAnnouncementBanner";
 import {
   useProducts,
   usePromotedProducts,
@@ -104,6 +105,11 @@ export default function HomePageClient({
   // Real-time upvotes subscription (deferred to keep first paint sub-100ms)
   useEffect(() => {
     let unsubscribe: (() => void) | undefined;
+    // Skip /t/billboards mount fetch when SSR already provided initialBillboardAds
+    if (initialBillboardAds && initialBillboardAds.length > 0) {
+      return;
+    }
+
     const timer = setTimeout(() => {
       unsubscribe = subscribe(
         "feed",
@@ -423,6 +429,11 @@ export default function HomePageClient({
       getTopHuntersData().then((data) => {
         setTopHunters(data.slice(0, 5));
       });
+    }
+
+    // Skip /t/billboards mount fetch when SSR already provided initialBillboardAds
+    if (initialBillboardAds && initialBillboardAds.length > 0) {
+      return;
     }
 
     const timer = setTimeout(() => {
@@ -1169,6 +1180,7 @@ export default function HomePageClient({
         <div className="grid grid-cols-1 lg:grid-cols-12 gap-8">
           {/* Main Feed (Left Column) */}
           <div className="lg:col-span-9 space-y-4">
+            <McpAnnouncementBanner />
             {/* <ClaudeStartupsBanner /> */}
             {/* <CloudRunInteractiveBanner /> */}
 

@@ -7,7 +7,7 @@ import {
 import { getProductCached } from "@/lib/product-cache";
 import ProductDetailPageClient from "./ProductDetailPageClient";
 
-export const revalidate = 60;
+export const revalidate = 300;
 export const dynamicParams = true;
 
 interface PageProps {

@@ -3,7 +3,7 @@ import { createAdminSupabaseClient } from '@/lib/supabase/admin';
 import { createServerSupabaseClient } from '@/lib/supabase/server';
 import { BillboardAd } from '@/types';
 import { getCachedData, setCachedData, redis, invalidateCache } from '@/lib/redis';
-import { apiSuccessSecure, apiFailure } from '@/lib/api/response';
+import { apiSuccessSecure, apiFailure, PUBLIC_CACHE_HEADERS } from '@/lib/api/response';
 
 export const dynamic = 'force-dynamic';
 
@@ -100,7 +100,7 @@ export async function GET(request: NextRequest) {
       } catch (e) { }
     }
 
-    return apiSuccessSecure({ ads: shuffled });
+    return apiSuccessSecure({ ads: shuffled }, 200, PUBLIC_CACHE_HEADERS);
   } catch (err: any) {
     return apiFailure(err?.message || 'Failed to fetch billboards', 500);
   }

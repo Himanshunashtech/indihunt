@@ -5,6 +5,7 @@ const nextConfig: NextConfig = {
   productionBrowserSourceMaps: false,
   poweredByHeader: false,
   images: {
+    unoptimized: true,
     qualities: [75, 90],
     formats: ['image/avif', 'image/webp'],
     remotePatterns: [

@@ -3,7 +3,7 @@ import type { Metadata } from "next";
 import { getKarmaLeaderboard, Profile } from "@/lib/supabase";
 import ProfileLeaderboardClient from "./ProfileLeaderboardClient";
 
-export const revalidate = 60; // ISR: Revalidate every 60 seconds
+export const revalidate = 900; // ISR: Revalidate every 15 minutes
 
 const SITE_URL = "https://indihunt.in";
 

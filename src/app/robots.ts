@@ -40,7 +40,7 @@ export default function robots(): MetadataRoute.Robots {
         allow: "/",
         disallow: commonDisallow,
       },
-      // LLM & AI Agents
+      // LLM & AI Scrapers — blocked to preserve crawl budget & Worker quota
       {
         userAgent: [
           "GPTBot",
@@ -52,10 +52,11 @@ export default function robots(): MetadataRoute.Robots {
           "anthropic-ai",
           "cohere-ai",
           "Bytespider",
-          "CCBot"
+          "CCBot",
+          "meta-webindexer",
+          "meta-externalagent"
         ],
-        allow: "/",
-        disallow: commonDisallow,
+        disallow: "/",
       },
     ],
     sitemap: "https://indihunt.in/sitemap.xml",

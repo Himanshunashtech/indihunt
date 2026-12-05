@@ -747,24 +747,26 @@ export interface GetProductsOptions {
 
 // Helper to interact with Local Storage or API
 async function getProductsRaw(currentUserId?: string): Promise<Product[]> {
-  try {
-    const query = currentUserId ? `?userId=${encodeURIComponent(currentUserId)}&limit=300` : '?limit=300';
-    const res = await secureApiFetch<Product[]>(`/t/products${query}`);
-    if (res && res.data && Array.isArray(res.data) && res.data.length > 0) {
-      if (currentUserId && typeof window !== 'undefined') {
-        try {
-          const raw = localStorage.getItem(`indihunt_product_upvotes_${currentUserId}`);
-          const votedSet = raw ? new Set<string>(JSON.parse(raw)) : new Set<string>();
-          res.data.forEach(p => {
-            if (p.has_upvoted) votedSet.add(p.id);
-            else if (p.has_upvoted === false) votedSet.delete(p.id);
-          });
-          localStorage.setItem(`indihunt_product_upvotes_${currentUserId}`, JSON.stringify(Array.from(votedSet)));
-        } catch (e) {}
+  if (typeof window !== 'undefined') {
+    try {
+      const query = currentUserId ? `?userId=${encodeURIComponent(currentUserId)}&limit=300` : '?limit=300';
+      const res = await secureApiFetch<Product[]>(`/t/products${query}`);
+      if (res && res.data && Array.isArray(res.data) && res.data.length > 0) {
+        if (currentUserId) {
+          try {
+            const raw = localStorage.getItem(`indihunt_product_upvotes_${currentUserId}`);
+            const votedSet = raw ? new Set<string>(JSON.parse(raw)) : new Set<string>();
+            res.data.forEach(p => {
+              if (p.has_upvoted) votedSet.add(p.id);
+              else if (p.has_upvoted === false) votedSet.delete(p.id);
+            });
+            localStorage.setItem(`indihunt_product_upvotes_${currentUserId}`, JSON.stringify(Array.from(votedSet)));
+          } catch (e) {}
+        }
+        return res.data;
       }
-      return res.data;
-    }
-  } catch { }
+    } catch { }
+  }
 
   if (supabase) {
     try {
@@ -792,52 +794,54 @@ export async function getPaginatedProducts(
   const startDate = options.startDate;
   const endDate = options.endDate;
 
-  // 1. Try secureApiFetch with pagination query params
-  try {
-    const params = new URLSearchParams();
-    params.set('page', page.toString());
-    params.set('limit', limit.toString());
-    if (sort) params.set('sort', sort);
-    if (category) params.set('category', category);
-    if (search) params.set('q', search);
-    if (startDate) params.set('startDate', startDate);
-    if (endDate) params.set('endDate', endDate);
-    if (currentUserId) params.set('userId', currentUserId);
+  // 1. Try secureApiFetch with pagination query params (client-side only to avoid SSR HTTP self-fetches)
+  if (typeof window !== 'undefined') {
+    try {
+      const params = new URLSearchParams();
+      params.set('page', page.toString());
+      params.set('limit', limit.toString());
+      if (sort) params.set('sort', sort);
+      if (category) params.set('category', category);
+      if (search) params.set('q', search);
+      if (startDate) params.set('startDate', startDate);
+      if (endDate) params.set('endDate', endDate);
+      if (currentUserId) params.set('userId', currentUserId);
 
-    const res = await secureApiFetch<any>(`/t/products?${params.toString()}`);
-    if (res && res.success && res.data) {
-      const returnedData = res.data;
-      let prods: Product[] = [];
-      let total = 0;
+      const res = await secureApiFetch<any>(`/t/products?${params.toString()}`);
+      if (res && res.success && res.data) {
+        const returnedData = res.data;
+        let prods: Product[] = [];
+        let total = 0;
 
-      if (Array.isArray(returnedData)) {
-        prods = returnedData;
-        total = typeof res.totalCount === 'number' ? res.totalCount : returnedData.length;
-      } else if (returnedData && Array.isArray(returnedData.products)) {
-        prods = returnedData.products;
-        total = typeof returnedData.totalCount === 'number' ? returnedData.totalCount : prods.length;
+        if (Array.isArray(returnedData)) {
+          prods = returnedData;
+          total = typeof res.totalCount === 'number' ? res.totalCount : returnedData.length;
+        } else if (returnedData && Array.isArray(returnedData.products)) {
+          prods = returnedData.products;
+          total = typeof returnedData.totalCount === 'number' ? returnedData.totalCount : prods.length;
+        }
+
+        if (currentUserId && prods.length > 0) {
+          try {
+            const raw = localStorage.getItem(`indihunt_product_upvotes_${currentUserId}`);
+            const votedSet = raw ? new Set<string>(JSON.parse(raw)) : new Set<string>();
+            prods.forEach(p => {
+              if (p.has_upvoted) votedSet.add(p.id);
+              else if (p.has_upvoted === false) votedSet.delete(p.id);
+            });
+            localStorage.setItem(`indihunt_product_upvotes_${currentUserId}`, JSON.stringify(Array.from(votedSet)));
+          } catch {}
+        }
+
+        return {
+          products: prods,
+          totalCount: total,
+          page,
+          limit,
+        };
       }
-
-      if (currentUserId && typeof window !== 'undefined' && prods.length > 0) {
-        try {
-          const raw = localStorage.getItem(`indihunt_product_upvotes_${currentUserId}`);
-          const votedSet = raw ? new Set<string>(JSON.parse(raw)) : new Set<string>();
-          prods.forEach(p => {
-            if (p.has_upvoted) votedSet.add(p.id);
-            else if (p.has_upvoted === false) votedSet.delete(p.id);
-          });
-          localStorage.setItem(`indihunt_product_upvotes_${currentUserId}`, JSON.stringify(Array.from(votedSet)));
-        } catch {}
-      }
-
-      return {
-        products: prods,
-        totalCount: total,
-        page,
-        limit,
-      };
-    }
-  } catch {}
+    } catch {}
+  }
 
   // 2. Direct Supabase query fallback
   if (supabase) {
@@ -1552,18 +1556,31 @@ async function getUserProfileByUsernameRaw(username: string) {
   const cleaned = username.replace(/^@/, '').toLowerCase().trim();
   if (!cleaned) return null;
 
-  try {
-    const res = await secureApiFetch<Profile>(`/t/profiles?username=${encodeURIComponent(cleaned)}`);
-    if (res && res.success && res.data) {
-      if (typeof window !== "undefined" && res.data.id) {
-        try {
-          localStorage.setItem(`ih_profile_${res.data.id}`, JSON.stringify(res.data));
-        } catch (e) { }
+  if (supabase && typeof window === 'undefined') {
+    try {
+      const { data } = await supabase
+        .from('profiles')
+        .select('*')
+        .ilike('username', cleaned)
+        .maybeSingle();
+      if (data) return data as Profile;
+    } catch (err) { }
+  }
+
+  if (typeof window !== 'undefined') {
+    try {
+      const res = await secureApiFetch<Profile>(`/t/profiles?username=${encodeURIComponent(cleaned)}`);
+      if (res && res.success && res.data) {
+        if (res.data.id) {
+          try {
+            localStorage.setItem(`ih_profile_${res.data.id}`, JSON.stringify(res.data));
+          } catch (e) { }
+        }
+        return res.data;
       }
-      return res.data;
+    } catch (err) {
+      // fallback
     }
-  } catch (err) {
-    // fallback
   }
 
   if (typeof window !== "undefined") {
@@ -1746,7 +1763,19 @@ async function getProductByIdRaw(id: string, currentUserId?: string): Promise<Pr
         }
       }
 
-      // If not UUID or not found by ID, query by name directly with targeted search
+      // 1a. Fast O(1) indexed lookup on generated `slug` column (Migration 100)
+      const { data: slugMatched } = await supabase
+        .from('products')
+        .select(DETAIL_QUERY_COLUMNS)
+        .eq('is_deleted', false)
+        .eq('slug', normalizedKey)
+        .limit(5);
+      if (slugMatched && slugMatched.length > 0) {
+        const exact = slugMatched.find((p: any) => getProductSlug(p.name).toLowerCase() === normalizedKey);
+        return (exact || slugMatched[0]) as Product;
+      }
+
+      // 1b. Fallback: If not found by slug, query by name directly with targeted search
       const cleanSearch = normalizedKey.replace(/[-_.]+/g, ' ').trim();
       const words = normalizedKey.split(/[-_.\s]+/).filter(Boolean);
       const searchPatterns = [
@@ -1800,14 +1829,16 @@ async function getProductByIdRaw(id: string, currentUserId?: string): Promise<Pr
     }
   }
 
-  // 2. Try secureApiFetch (client-side or server fallback)
-  try {
-    const query = currentUserId ? `?userId=${encodeURIComponent(currentUserId)}` : '';
-    const res = await secureApiFetch<Product>(`/t/products/${encodeURIComponent(id)}${query}`);
-    if (res && res.data && res.data.id) {
-      return res.data;
-    }
-  } catch { }
+  // 2. Try secureApiFetch (client-side only; server already queried Supabase directly above)
+  if (typeof window !== 'undefined') {
+    try {
+      const query = currentUserId ? `?userId=${encodeURIComponent(currentUserId)}` : '';
+      const res = await secureApiFetch<Product>(`/t/products/${encodeURIComponent(id)}${query}`);
+      if (res && res.data && res.data.id) {
+        return res.data;
+      }
+    } catch { }
+  }
 
   // 4. Direct Supabase Query as client-side fallback if secureApiFetch failed
   if (supabase) {
@@ -1898,14 +1929,52 @@ async function getThreadsRaw(currentUserId?: string): Promise<Thread[]> {
 export const getThreads = getThreadsRaw;
 
 async function getThreadByIdRaw(id: string, currentUserId?: string): Promise<Thread | null> {
-  try {
-    const url = `/t/threads/${encodeURIComponent(id)}${currentUserId ? `?userId=${encodeURIComponent(currentUserId)}` : ''}`;
-    const res = await secureApiFetch<Thread>(url);
-    if (res && res.success && res.data) {
-      return res.data;
+  if (supabase && typeof window === 'undefined') {
+    try {
+      const normalized = id.toLowerCase().trim();
+      if (UUID_REGEX.test(id)) {
+        const { data } = await supabase
+          .from('threads')
+          .select('*, user:profiles!user_id(id, username, full_name, avatar_url, headline, is_maker, is_verified)')
+          .eq('id', id)
+          .maybeSingle();
+        if (data) return data as Thread;
+      }
+
+      const { data: slugMatched } = await supabase
+        .from('threads')
+        .select('*, user:profiles!user_id(id, username, full_name, avatar_url, headline, is_maker, is_verified)')
+        .eq('slug', normalized)
+        .limit(3);
+      if (slugMatched && slugMatched.length > 0) {
+        const exact = slugMatched.find((t: any) => getProductSlug(t.title).toLowerCase() === normalized);
+        return (exact || slugMatched[0]) as Thread;
+      }
+
+      const cleanSearch = normalized.replace(/[-_.]+/g, ' ').trim();
+      const { data: titleMatched } = await supabase
+        .from('threads')
+        .select('*, user:profiles!user_id(id, username, full_name, avatar_url, headline, is_maker, is_verified)')
+        .ilike('title', `%${cleanSearch}%`)
+        .limit(10);
+      if (titleMatched && titleMatched.length > 0) {
+        const exact = titleMatched.find((t: any) => getProductSlug(t.title).toLowerCase() === normalized);
+        if (exact) return exact as Thread;
+      }
+      return null;
+    } catch { }
+  }
+
+  if (typeof window !== 'undefined') {
+    try {
+      const url = `/t/threads/${encodeURIComponent(id)}${currentUserId ? `?userId=${encodeURIComponent(currentUserId)}` : ''}`;
+      const res = await secureApiFetch<Thread>(url);
+      if (res && res.success && res.data) {
+        return res.data;
+      }
+    } catch (err) {
+      // fallback
     }
-  } catch (err) {
-    // fallback
   }
 
   const threads = await getThreads(currentUserId);

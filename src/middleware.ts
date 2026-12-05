@@ -43,6 +43,19 @@ export async function middleware(request: NextRequest) {
     );
   }
 
+  // Allow MCP (Model Context Protocol) clients through without browser-UA bot blocking
+  if (pathname === '/mcp' || pathname.startsWith('/mcp/')) {
+    const ip = request.headers.get('x-forwarded-for')?.split(',')[0] || request.headers.get('x-real-ip') || '127.0.0.1';
+    const rateResult = checkRateLimit(`rate_${ip}_mcp`, { limit: 60, windowMs: 60 * 1000 });
+    if (!rateResult.success) {
+      return NextResponse.json(
+        { jsonrpc: '2.0', id: null, error: { code: -32029, message: 'Too many MCP requests' } },
+        { status: 429, headers: { 'Retry-After': Math.ceil(rateResult.resetMs / 1000).toString() } }
+      );
+    }
+    return NextResponse.next();
+  }
+
   // Trust internal SSR self-requests — they carry a bypass header set by secureApiFetch
   // so they won't be caught by the bot-detection layer (Node.js fetch UA triggers it)
   const isInternalSSR = request.headers.get('x-internal-ssr') === '1';
@@ -99,9 +112,36 @@ export async function middleware(request: NextRequest) {
     response.headers.set('Referrer-Policy', 'strict-origin-when-cross-origin');
     response.headers.set('Permissions-Policy', 'camera=(), microphone=(), geolocation=()');
     
-    // Default API routes to private no-store; public routes explicitly set PUBLIC_CACHE_HEADERS in their route handlers
-    response.headers.set('Cache-Control', 'no-store, no-cache, must-revalidate, proxy-revalidate, max-age=0');
-    response.headers.set('Pragma', 'no-cache');
+    // Allow public GET endpoints to be CDN-cached by their route handler's Cache-Control header
+    const isPublicCacheableGet =
+      request.method === 'GET' &&
+      !request.nextUrl.searchParams.has('userId') &&
+      !request.nextUrl.searchParams.has('user_id') &&
+      request.nextUrl.searchParams.get('admin') !== 'true' &&
+      (pathname === '/t/products' ||
+        pathname === '/api/products' ||
+        pathname === '/t/stats/pulse' ||
+        pathname === '/api/stats/pulse' ||
+        pathname === '/t/billboards' ||
+        pathname === '/api/billboards' ||
+        pathname === '/t/reviews' ||
+        pathname === '/api/reviews' ||
+        pathname === '/t/comments' ||
+        pathname === '/api/comments' ||
+        pathname === '/t/ads' ||
+        pathname === '/api/ads' ||
+        pathname === '/t/alternatives' ||
+        pathname === '/api/alternatives' ||
+        pathname === '/t/threads' ||
+        pathname === '/api/threads' ||
+        pathname === '/t/leaderboard/top-hunters' ||
+        pathname === '/api/leaderboard/top-hunters');
+
+    if (!isPublicCacheableGet) {
+      // Default API routes to private no-store
+      response.headers.set('Cache-Control', 'no-store, no-cache, must-revalidate, proxy-revalidate, max-age=0');
+      response.headers.set('Pragma', 'no-cache');
+    }
     return response;
   }
 
