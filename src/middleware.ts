@@ -43,22 +43,48 @@ export async function middleware(request: NextRequest) {
     );
   }
 
+  const getClientIp = () =>
+    request.headers.get('cf-connecting-ip')?.trim() ||
+    request.headers.get('x-forwarded-for')?.split(',')[0]?.trim() ||
+    request.headers.get('x-real-ip')?.trim() ||
+    '127.0.0.1';
+
   // Allow MCP (Model Context Protocol) clients through without browser-UA bot blocking
   if (pathname === '/mcp' || pathname.startsWith('/mcp/')) {
-    const ip = request.headers.get('x-forwarded-for')?.split(',')[0] || request.headers.get('x-real-ip') || '127.0.0.1';
+    const ip = getClientIp();
     const rateResult = checkRateLimit(`rate_${ip}_mcp`, { limit: 60, windowMs: 60 * 1000 });
     if (!rateResult.success) {
       return NextResponse.json(
         { jsonrpc: '2.0', id: null, error: { code: -32029, message: 'Too many MCP requests' } },
-        { status: 429, headers: { 'Retry-After': Math.ceil(rateResult.resetMs / 1000).toString() } }
+        {
+          status: 429,
+          headers: {
+            ...corsHeaders,
+            'Retry-After': Math.ceil(rateResult.resetMs / 1000).toString(),
+            'x-request-id': requestId,
+            'X-Frame-Options': 'DENY',
+            'X-Content-Type-Options': 'nosniff',
+            'Referrer-Policy': 'strict-origin-when-cross-origin',
+          },
+        }
       );
     }
-    return NextResponse.next();
+    const mcpResponse = NextResponse.next();
+    Object.entries(corsHeaders).forEach(([key, value]) => mcpResponse.headers.set(key, value));
+    mcpResponse.headers.set('x-request-id', requestId);
+    mcpResponse.headers.set('X-Frame-Options', 'DENY');
+    mcpResponse.headers.set('X-Content-Type-Options', 'nosniff');
+    mcpResponse.headers.set('Referrer-Policy', 'strict-origin-when-cross-origin');
+    return mcpResponse;
   }
 
-  // Trust internal SSR self-requests — they carry a bypass header set by secureApiFetch
-  // so they won't be caught by the bot-detection layer (Node.js fetch UA triggers it)
-  const isInternalSSR = request.headers.get('x-internal-ssr') === '1';
+  // Only trust internal SSR bypass when a shared secret is explicitly configured and matched
+  const internalSsrSecret = process.env.INTERNAL_SSR_SECRET;
+  const isInternalSSR = Boolean(
+    internalSsrSecret &&
+    request.headers.get('x-internal-ssr') === '1' &&
+    request.headers.get('x-internal-ssr-secret') === internalSsrSecret
+  );
 
   if (!isInternalSSR) {
     const botResult = detectBotOrScraper(userAgent);
@@ -73,14 +99,15 @@ export async function middleware(request: NextRequest) {
   const isApiOrProxy = pathname.startsWith('/t/') || pathname.startsWith('/api/');
 
   if (isApiOrProxy) {
-    const ip = request.headers.get('x-forwarded-for')?.split(',')[0] || request.headers.get('x-real-ip') || '127.0.0.1';
+    const ip = getClientIp();
+    const rateLimitPath = pathname.startsWith('/api/') ? `/t/${pathname.slice(5)}` : pathname;
     let limit = 60;
-    if (pathname.includes('/upload') || pathname.includes('/ai/')) {
+    if (rateLimitPath.includes('/upload') || rateLimitPath.includes('/ai/')) {
       limit = 15;
     } else if (request.method === 'POST' || request.method === 'PUT' || request.method === 'PATCH' || request.method === 'DELETE') {
       limit = 30;
     }
-    const rateResult = checkRateLimit(`rate_${ip}_${pathname}`, { limit, windowMs: 60 * 1000 });
+    const rateResult = checkRateLimit(`rate_${ip}_${rateLimitPath}`, { limit, windowMs: 60 * 1000 });
     if (!rateResult.success) {
       return NextResponse.json(
         { success: false, error: 'Too Many Requests - Rate Limit Exceeded', retryAfterSeconds: Math.ceil(rateResult.resetMs / 1000), errors: [] },
@@ -113,29 +140,51 @@ export async function middleware(request: NextRequest) {
     response.headers.set('Permissions-Policy', 'camera=(), microphone=(), geolocation=()');
     
     // Allow public GET endpoints to be CDN-cached by their route handler's Cache-Control header
+    const hasAuthCookieForApi = request.cookies.getAll().some(
+      (c) => c.name.startsWith('sb-') || c.name.includes('auth-token') || c.name.includes('access_token')
+    );
+    const isAdOrBillboard =
+      pathname === '/t/ads' ||
+      pathname === '/api/ads' ||
+      pathname === '/t/billboards' ||
+      pathname === '/api/billboards';
+    const hasAdRotationParams =
+      isAdOrBillboard &&
+      (request.nextUrl.searchParams.has('sessionId') ||
+        request.nextUrl.searchParams.has('seenAdIds') ||
+        request.nextUrl.searchParams.has('lastSeenId'));
+
+    const normalizedApiPath = pathname.startsWith('/api/') ? `/t/${pathname.slice(5)}` : pathname;
+    const isPublicProductDetail =
+      normalizedApiPath.startsWith('/t/products/') &&
+      normalizedApiPath !== '/t/products/scheduled-counts' &&
+      normalizedApiPath !== '/t/products/sync-scheduled' &&
+      normalizedApiPath !== '/t/products/logo' &&
+      normalizedApiPath.split('/').length === 4;
+
     const isPublicCacheableGet =
       request.method === 'GET' &&
+      !hasAuthCookieForApi &&
+      !hasAdRotationParams &&
       !request.nextUrl.searchParams.has('userId') &&
       !request.nextUrl.searchParams.has('user_id') &&
       request.nextUrl.searchParams.get('admin') !== 'true' &&
-      (pathname === '/t/products' ||
-        pathname === '/api/products' ||
-        pathname === '/t/stats/pulse' ||
-        pathname === '/api/stats/pulse' ||
-        pathname === '/t/billboards' ||
-        pathname === '/api/billboards' ||
-        pathname === '/t/reviews' ||
-        pathname === '/api/reviews' ||
-        pathname === '/t/comments' ||
-        pathname === '/api/comments' ||
-        pathname === '/t/ads' ||
-        pathname === '/api/ads' ||
-        pathname === '/t/alternatives' ||
-        pathname === '/api/alternatives' ||
-        pathname === '/t/threads' ||
-        pathname === '/api/threads' ||
-        pathname === '/t/leaderboard/top-hunters' ||
-        pathname === '/api/leaderboard/top-hunters');
+      (normalizedApiPath === '/t/products' ||
+        normalizedApiPath === '/t/products/scheduled-counts' ||
+        isPublicProductDetail ||
+        normalizedApiPath === '/t/stats/pulse' ||
+        normalizedApiPath === '/t/billboards' ||
+        normalizedApiPath === '/t/reviews' ||
+        normalizedApiPath === '/t/comments' ||
+        normalizedApiPath === '/t/ads' ||
+        normalizedApiPath === '/t/alternatives' ||
+        normalizedApiPath === '/t/threads' ||
+        normalizedApiPath.startsWith('/t/leaderboard/') ||
+        normalizedApiPath === '/t/awards' ||
+        normalizedApiPath === '/t/faq' ||
+        normalizedApiPath === '/t/jobs' ||
+        normalizedApiPath === '/t/stories' ||
+        normalizedApiPath === '/t/embed');
 
     if (!isPublicCacheableGet) {
       // Default API routes to private no-store
@@ -148,7 +197,7 @@ export async function middleware(request: NextRequest) {
   // ── Page routes: refresh Supabase session cookie or handle OAuth code ──
   const code = request.nextUrl.searchParams.get('code');
   const isAuthCallback = !!code;
-  let redirectUrl = request.nextUrl.clone();
+  const redirectUrl = request.nextUrl.clone();
   
   if (isAuthCallback) {
     redirectUrl.searchParams.delete('code');

@@ -1,4 +1,5 @@
 // Sliding-Window Rate Limiter Utility
+import { redis } from '@/lib/redis';
 
 interface RateLimitStore {
   count: number;
@@ -71,4 +72,38 @@ export function checkRateLimit(
     remaining: limit - record.count,
     resetMs: Math.max(0, record.resetTime - now)
   };
+}
+
+/**
+ * Distributed Redis-backed rate limiter for sensitive routes with in-memory fallback.
+ */
+export async function checkRateLimitAsync(
+  key: string,
+  options: RateLimitOptions = {}
+): Promise<RateLimitResult> {
+  const limit = options.limit || 60;
+  const windowMs = options.windowMs || 60 * 1000;
+  const windowSec = Math.max(1, Math.ceil(windowMs / 1000));
+
+  if (redis) {
+    try {
+      const redisKey = `rl:${key}`;
+      const count = await redis.incr(redisKey);
+      if (count === 1) {
+        await redis.expire(redisKey, windowSec);
+      }
+      const ttl = await redis.ttl(redisKey);
+      const resetMs = ttl > 0 ? ttl * 1000 : windowMs;
+      return {
+        success: count <= limit,
+        limit,
+        remaining: Math.max(0, limit - count),
+        resetMs,
+      };
+    } catch {
+      // Fallback to in-memory limiter if Redis is unavailable
+    }
+  }
+
+  return checkRateLimit(key, options);
 }

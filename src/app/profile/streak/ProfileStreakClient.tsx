@@ -5,7 +5,8 @@ import Link from "next/link";
 import Image from "next/image";
 import { ArrowLeft } from "lucide-react";
 import Navbar from "@/components/Navbar";
-import { supabase, Profile, getUserProfile, getStreakLeaderboard, toggleFollowUser, isFollowingUser } from "@/lib/supabase";
+import { Profile, getUserProfile, getStreakLeaderboard, toggleFollowUser, isFollowingUser } from "@/lib/supabase";
+import { useAppSelector } from "@/lib/store";
 
 const ITEMS_PER_PAGE = 20;
 
@@ -16,7 +17,8 @@ interface ProfileStreakClientProps {
 export default function ProfileStreakClient({
   initialLeaders = [],
 }: ProfileStreakClientProps = {}) {
-  const [user, setUser] = useState<any>(null);
+  const user = useAppSelector((state) => state.auth.user);
+  const authLoading = useAppSelector((state) => state.auth.loading);
   const [profile, setProfile] = useState<Profile | null>(null);
   const [streakCount, setStreakCount] = useState<number>(0);
   const [sessionTime, setSessionTime] = useState<number>(0);
@@ -30,12 +32,13 @@ export default function ProfileStreakClient({
   const streakUpdated = useRef(false);
 
   useEffect(() => {
-    if (!supabase) return;
-    supabase.auth.getSession().then(async ({ data: { session } }) => {
-      if (session) {
-        setUser(session.user);
-        const prof = await getUserProfile(session.user.id);
-        if (prof) {
+    if (authLoading) return;
+    let isMounted = true;
+
+    async function loadStreakData() {
+      if (user) {
+        const prof = await getUserProfile(user.id);
+        if (isMounted && prof) {
           setProfile(prof);
           setStreakCount((prof as any).streak_count || 0);
         }
@@ -45,29 +48,37 @@ export default function ProfileStreakClient({
       let currentLeaders = initialLeaders;
       if (!currentLeaders || currentLeaders.length === 0) {
         const data = await getStreakLeaderboard(100);
+        if (!isMounted) return;
         setLeaders(data);
         currentLeaders = data;
       }
 
       // Load following state
-      if (session && currentLeaders.length > 0) {
+      if (user && currentLeaders.length > 0) {
         const map: Record<string, boolean> = {};
         await Promise.all(
           currentLeaders.map(async (leader) => {
-            if (leader.id !== session.user.id) {
-              map[leader.id] = await isFollowingUser(session.user.id, leader.id);
+            if (leader.id !== user.id) {
+              map[leader.id] = await isFollowingUser(user.id, leader.id);
             }
           })
         );
-        setFollowingMap(map);
+        if (isMounted) setFollowingMap(map);
       }
 
-      setLoading(false);
-    });
-  }, [initialLeaders]);
+      if (isMounted) setLoading(false);
+    }
+
+    loadStreakData();
+    return () => {
+      isMounted = false;
+    };
+  }, [initialLeaders, user, authLoading]);
 
   // 1-minute session timer → trigger streak update
   useEffect(() => {
+    let isMounted = true;
+    let timeoutId: ReturnType<typeof setTimeout> | null = null;
     let elapsed = 0;
     const interval = setInterval(() => {
       elapsed += 1;
@@ -77,16 +88,22 @@ export default function ProfileStreakClient({
         streakUpdated.current = true;
         setStreakActive(true);
         // The global providers.tsx handles the actual DB mutation for streak tracking.
-        setTimeout(() => {
+        timeoutId = setTimeout(() => {
           getUserProfile(user.id).then((prof) => {
-            if (prof) setStreakCount((prof as any).streak_count || 0);
+            if (isMounted && prof) setStreakCount((prof as any).streak_count || 0);
           });
-          getStreakLeaderboard(100).then(setLeaders);
+          getStreakLeaderboard(100).then((data) => {
+            if (isMounted) setLeaders(data);
+          });
         }, 2000);
       }
     }, 1000);
 
-    return () => clearInterval(interval);
+    return () => {
+      isMounted = false;
+      clearInterval(interval);
+      if (timeoutId) clearTimeout(timeoutId);
+    };
   }, [user]);
 
   const handleFollow = async (leaderId: string) => {

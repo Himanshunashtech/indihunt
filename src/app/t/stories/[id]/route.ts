@@ -1,7 +1,8 @@
 import { NextRequest } from 'next/server';
 import { createServerSupabaseClient } from '@/lib/supabase/server';
 import { createAdminSupabaseClient } from '@/lib/supabase/admin';
-import { apiSuccessSecure, apiFailure } from '@/lib/api/response';
+import { apiSuccessSecure, apiFailure, PUBLIC_CACHE_HEADERS } from '@/lib/api/response';
+import { invalidateCachePattern } from '@/lib/redis';
 import { DEFAULT_STORIES, getProductSlug } from '@/lib/supabase';
 
 export const dynamic = 'force-dynamic';
@@ -90,7 +91,7 @@ export async function GET(
       return apiFailure('Story not found', 404);
     }
 
-    return apiSuccessSecure(story);
+    return apiSuccessSecure(story, 200, PUBLIC_CACHE_HEADERS);
   } catch (error: any) {
     return apiFailure(error?.message || 'Failed to fetch story', 500);
   }
@@ -102,11 +103,31 @@ export async function DELETE(
 ) {
   try {
     const { id } = await params;
+    const userClient = await createServerSupabaseClient();
+    const { data: { user }, error: authErr } = await userClient.auth.getUser();
+    if (authErr || !user) {
+      return apiFailure('Unauthorized', 401);
+    }
+
     const supabase = await getSupabaseClient();
-    const { error } = await supabase.from('stories').delete().eq('id', id);
+    const { data: existing } = await supabase
+      .from('stories')
+      .select('user_id')
+      .eq('id', id)
+      .maybeSingle();
+
+    if (!existing) {
+      return apiFailure('Story not found', 404);
+    }
+    if (existing.user_id !== user.id) {
+      return apiFailure('Forbidden', 403);
+    }
+
+    const { error } = await supabase.from('stories').delete().eq('id', id).eq('user_id', user.id);
     if (error) {
       return apiFailure(error.message, 500);
     }
+    await invalidateCachePattern('stories_');
     return apiSuccessSecure({ success: true, deleted: true });
   } catch (error: any) {
     return apiFailure(error?.message || 'Failed to delete story', 500);

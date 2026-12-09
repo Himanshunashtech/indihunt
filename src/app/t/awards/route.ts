@@ -1,7 +1,7 @@
 import { NextRequest } from 'next/server';
 import { createServerSupabaseClient } from '@/lib/supabase/server';
 import { getCachedData, setCachedData } from '@/lib/redis';
-import { apiSuccessSecure, apiFailure } from '@/lib/api/response';
+import { apiSuccessSecure, apiFailure, PUBLIC_CACHE_HEADERS } from '@/lib/api/response';
 
 export const dynamic = 'force-dynamic';
 
@@ -15,9 +15,9 @@ export async function GET(request: NextRequest) {
     }
 
     const cacheKey = `awards_${productId}`;
-    const cached = await getCachedData<any[]>(cacheKey);
-    if (cached && Array.isArray(cached)) {
-      return apiSuccessSecure(cached);
+    const cached = await getCachedData<{ productId: string; upvotesCount: number; awards: any[] }>(cacheKey);
+    if (cached && Array.isArray(cached.awards)) {
+      return apiSuccessSecure(cached, 200, PUBLIC_CACHE_HEADERS);
     }
 
     const supabase = await createServerSupabaseClient();
@@ -77,7 +77,7 @@ export async function GET(request: NextRequest) {
       awards,
     };
     await setCachedData(cacheKey, res, 300);
-    return apiSuccessSecure(res);
+    return apiSuccessSecure(res, 200, PUBLIC_CACHE_HEADERS);
   } catch (error: any) {
     return apiFailure(error?.message || 'Failed to calculate awards', 500);
   }

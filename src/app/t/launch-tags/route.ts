@@ -1,6 +1,6 @@
 import { NextRequest } from 'next/server';
 import { createServerSupabaseClient } from '@/lib/supabase/server';
-import { getCachedData, setCachedData, invalidateCache } from '@/lib/redis';
+import { getCachedData, setCachedData, invalidateCachePattern } from '@/lib/redis';
 import { apiSuccessSecure, apiFailure } from '@/lib/api/response';
 
 export const dynamic = 'force-dynamic';
@@ -50,7 +50,7 @@ export async function POST(request: NextRequest) {
 
     if (error) return apiFailure(error.message, 500);
 
-    await invalidateCache('launch-tags:all:');
+    await invalidateCachePattern('launch-tags:');
     return apiSuccessSecure(tag, 201);
   } catch (error: any) {
     return apiFailure(error?.message || 'Failed to create launch tag', 500);
@@ -75,7 +75,7 @@ export async function PUT(request: NextRequest) {
 
     if (error) return apiFailure(error.message, 500);
 
-    await invalidateCache('launch-tags:all:');
+    await invalidateCachePattern('launch-tags:');
     return apiSuccessSecure(tag);
   } catch (error: any) {
     return apiFailure(error?.message || 'Failed to update launch tag', 500);
@@ -93,7 +93,7 @@ export async function DELETE(request: NextRequest) {
     const { error } = await supabase.from('launch_tags').delete().eq('id', id);
     if (error) return apiFailure(error.message, 500);
 
-    await invalidateCache('launch-tags:all:');
+    await invalidateCachePattern('launch-tags:');
     return apiSuccessSecure({ success: true });
   } catch (error: any) {
     return apiFailure(error?.message || 'Failed to delete launch tag', 500);

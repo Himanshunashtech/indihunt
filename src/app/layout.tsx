@@ -4,10 +4,8 @@ import { DM_Sans, Space_Grotesk } from "next/font/google";
 import "./globals.css";
 import Footer from "@/components/Footer";
 import Providers from "./providers";
-import AuthModal from "@/components/AuthModal";
 import TopProgressBar from "@/components/TopProgressBar";
 import ScrollToTop from "@/components/ScrollToTop";
-import CookieConsentBanner from "@/components/CookieConsentBanner";
 import { DEFAULT_THEME } from "@/lib/theme";
 
 const dmSans = DM_Sans({
@@ -148,7 +146,7 @@ export default async function RootLayout({
         {/* Google Tag Manager */}
         <Script
           id="gtm-script"
-          strategy="afterInteractive"
+          strategy="lazyOnload"
           dangerouslySetInnerHTML={{
             __html: `(function(w,d,s,l,i){w[l]=w[l]||[];w[l].push({'gtm.start':
 new Date().getTime(),event:'gtm.js'});var f=d.getElementsByTagName(s)[0],
@@ -171,7 +169,7 @@ j=d.createElement(s),dl=l!='dataLayer'?'&l='+l:'';j.async=true;j.src=
           src="https://datafa.st/js/script.js"
           data-website-id="dfid_cfvbmWLBry28V107JfzQ8"
           data-domain="indihunt.in"
-          strategy="afterInteractive"
+          strategy="lazyOnload"
         />
         <Script
           id="session-cleanup"
@@ -273,9 +271,7 @@ j=d.createElement(s),dl=l!='dataLayer'?'&l='+l:'';j.async=true;j.src=
           <main className="flex-1 flex flex-col min-w-0">
             {children}
           </main>
-          <AuthModal />
           <ScrollToTop />
-          <CookieConsentBanner />
           <Footer />
         </Providers>
       </body>

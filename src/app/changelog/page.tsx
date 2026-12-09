@@ -72,6 +72,23 @@ interface ChangelogItem {
 
 const CHANGELOG: ChangelogItem[] = [
   {
+    version: "v8.15.0",
+    date: "December 2026",
+    title: "Security Hardening, Caching & Performance Optimization",
+    summary: "Comprehensive platform-wide security, database, caching, and frontend performance hardening release across API routes, Cloudflare/Redis caching, React hydration, and client reliability.",
+    icon: ShieldCheck,
+    iconColor: "text-emerald-400",
+    iconBg: "bg-emerald-500/10",
+    tags: ["Security", "Performance", "Database", "Architecture"],
+    features: [
+      { icon: ShieldCheck, text: "API & Auth Hardening: Enforced server-side authentication, ownership checks, fail-closed admin/webhook verification, SSRF/upload validation, and HTML escaping across mutating and sensitive routes." },
+      { icon: Database, text: "PostgreSQL & Query Optimization: Consolidated admin dashboard queries, added full-text search & slug indexes, optimized RLS InitPlan caching, and replaced wildcard selects with explicit columns." },
+      { icon: Zap, text: "Edge, Redis & Bundle Performance: Bounded L1 memory caches with atomic feed versioning, fixed Service Worker precaching/bypasses, added dynamic imports, lazy-loaded modals/tabs, and prioritized above-the-fold favicons." },
+      { icon: CheckCircle, text: "Client Reliability & Leak Prevention: Fixed WebSocket transient channel cleanup, cleared unmount timers across Navbar/HoverCard/Streak, capped Turnstile polling, and consolidated redundant auth listeners onto Redux state." },
+    ],
+    highlight: true,
+  },
+  {
     version: "v8.14.0",
     date: "December 2026",
     title: "Automatic Product Slug Redirects & Help Center Email Fix",

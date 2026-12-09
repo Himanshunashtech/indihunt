@@ -1,9 +1,9 @@
-const CACHE_NAME = "indihunt-pwa-v1";
+const CACHE_NAME = "indihunt-pwa-v2";
 const STATIC_ASSETS = [
   "/",
-  "/favicon.png",
+  "/favicon.webp",
   "/manifest.json",
-  "/logo.png"
+  "/logo.webp"
 ];
 
 // Service Worker Install
@@ -35,12 +35,18 @@ self.addEventListener("activate", (event) => {
 self.addEventListener("fetch", (event) => {
   const request = event.request;
 
-  // Bypass non-GET and chrome extension / API / Next.js static asset calls
+  // Bypass non-GET, non-HTTP(S), API/proxy routes, Next.js assets, and authenticated/protected pages
+  const url = new URL(request.url);
   if (
     request.method !== "GET" ||
     !request.url.startsWith("http") ||
-    request.url.includes("/api/") ||
-    request.url.includes("/_next/")
+    url.pathname.startsWith("/api/") ||
+    url.pathname.startsWith("/t/") ||
+    url.pathname.startsWith("/_next/") ||
+    url.pathname.startsWith("/admin") ||
+    url.pathname.startsWith("/profile") ||
+    url.pathname.startsWith("/settings") ||
+    url.pathname.startsWith("/notifications")
   ) {
     return;
   }
@@ -49,10 +55,12 @@ self.addEventListener("fetch", (event) => {
   event.respondWith(
     fetch(request)
       .then((networkResponse) => {
+        const cacheControl = networkResponse.headers.get("Cache-Control") || "";
         if (
           networkResponse &&
           networkResponse.status === 200 &&
-          networkResponse.type === "basic"
+          networkResponse.type === "basic" &&
+          !cacheControl.includes("no-store")
         ) {
           const responseToCache = networkResponse.clone();
           caches.open(CACHE_NAME).then((cache) => {

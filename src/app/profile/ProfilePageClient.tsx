@@ -1,7 +1,8 @@
 "use client";
 
 
-import React, { useState, useEffect, Suspense } from "react";
+import React, { useState, useEffect, useRef, Suspense } from "react";
+import dynamic from "next/dynamic";
 import Link from "next/link";
 import Image from "next/image";
 import Favicon from "@/components/Favicon";
@@ -81,7 +82,7 @@ import { useAppDispatch, useAppSelector, setAuthModalOpen } from "@/lib/store";
 import Navbar from "@/components/Navbar";
 import { CircularLoader } from "@/components/CircularLoader";
 import { Github, Linkedin, Twitter } from "@/components/icons";
-import ActivityHeatmap from "@/components/ActivityHeatmap";
+const ActivityHeatmap = dynamic(() => import("@/components/ActivityHeatmap"), { ssr: false });
 
 function HexagonBadge({ number, topColor, bottomColor, icon, isTextIcon = false, iconColor }: { number: number; topColor: string; bottomColor: string; icon: string; isTextIcon?: boolean; iconColor?: string }) {
   return (
@@ -138,6 +139,9 @@ function ProfileContent({
 
   const reduxUser = useAppSelector((state) => state.auth.user);
   const reduxProfile = useAppSelector((state) => state.auth.profile);
+  const reduxAuthLoading = useAppSelector((state) => state.auth.loading);
+  const loadedTabsRef = useRef<Set<string>>(new Set());
+  const loadedUidRef = useRef<string | null>(null);
 
   const [isMounted, setIsMounted] = useState(false);
 
@@ -321,13 +325,10 @@ function ProfileContent({
       setIsLoading(false);
     }
 
-    if (!supabase) return;
-    const client = supabase;
+    setUser(reduxUser || null);
+
+    let cancelled = false;
     const loadProfile = async () => {
-      const { data: { session } } = await client.auth.getSession();
-      if (session) {
-        setUser(session.user);
-      }
       let resolvedUid = initialProfile?.id || targetUserId;
       if (!resolvedUid && targetUsername) {
         const resolvedProfile = await getUserProfileByUsername(targetUsername);
@@ -335,18 +336,22 @@ function ProfileContent({
           resolvedUid = resolvedProfile.id;
         }
       }
-      const uid = resolvedUid || session?.user?.id;
+      if (cancelled) return;
+      const uid = resolvedUid || reduxUser?.id;
       if (uid) {
         fetchProfileData(uid);
-      } else if (!targetUsername && !targetUserId && !initialProfile) {
+      } else if (!targetUsername && !targetUserId && !initialProfile && !reduxAuthLoading) {
         // Only redirect to home if on bare /profile with no query, no target, and no active session
         router.push("/");
-      } else {
+      } else if (!reduxAuthLoading) {
         setIsLoading(false);
       }
     };
     loadProfile();
-  }, [router, targetUserId, targetUsername, reduxUser?.id, initialProfile]);
+    return () => {
+      cancelled = true;
+    };
+  }, [router, targetUserId, targetUsername, reduxUser, reduxAuthLoading, initialProfile]);
 
   // Redirect to username slug URL format (e.g. /@username) if currently on query-based URL (e.g. /profile?id=xyz)
   useEffect(() => {
@@ -356,46 +361,32 @@ function ProfileContent({
   }, [profile?.username, targetUsername, router]);
 
   const fetchProfileData = async (uid: string) => {
+    if (loadedUidRef.current !== uid) {
+      loadedUidRef.current = uid;
+      loadedTabsRef.current = new Set();
+    }
     if (!profile) {
       setIsLoading(true);
     }
     try {
-      const sessionPromise = supabase ? supabase.auth.getSession() : Promise.resolve({ data: { session: null } });
-
-      // Run all primary fetches in parallel via secure internal API endpoints
+      // Run core profile fetches in parallel; tab-specific datasets lazy-load on tab activation
       const [
         prof,
-        cols,
-        stack,
-        allProds,
-        sessionResult,
-        camps,
         ownProducts,
         directFollowerProfs,
         directFollowingProfs,
-        followedProds,
         userThs,
         upvotedProds,
         userRevs,
-        allStories,
-        dbPacts,
         leaderboardData
       ] = await Promise.all([
         getUserProfile(uid),
-        getUserCollections(uid),
-        getUserStack(uid),
-        getProducts(),
-        sessionPromise,
-        getAdCampaigns(uid),
         getUserProducts(uid),
         getUserFollowersList(uid),
         getUserFollowingList(uid),
-        getUserFollowedProductsList(uid),
         getUserThreadsList(uid),
         getUserUpvotedProducts(uid),
         getUserReviewsList(uid),
-        getStories(),
-        getUserPactsList(uid),
         getKarmaLeaderboard(100)
       ]);
 
@@ -404,15 +395,12 @@ function ProfileContent({
         if (typeof window !== "undefined") {
           try {
             localStorage.setItem(`ih_profile_${uid}`, JSON.stringify(prof));
-            if (sessionResult?.data?.session?.user?.id === uid) {
+            if (reduxUser?.id === uid) {
               localStorage.setItem('indihunt_profile', JSON.stringify(prof));
             }
           } catch (e) { }
         }
       }
-      setCollections(cols);
-      setUserStack(stack);
-      setAvailableProducts(allProds);
 
       // Compute dynamic real Karma Points (KP)
       const ownProdsCount = (ownProducts || []).length;
@@ -438,11 +426,8 @@ function ProfileContent({
         setUserRank("#1");
       }
 
-      const currentSessionUid = sessionResult?.data?.session?.user?.id || user?.id || reduxUser?.id;
+      const currentSessionUid = reduxUser?.id || user?.id;
       const isOwn = isOwnProfile || (uid === currentSessionUid) || (!targetUserId && !targetUsername);
-      if (isOwn) {
-        setCampaigns(camps || []);
-      }
       if (currentSessionUid && uid !== currentSessionUid) {
         // Query following status in background
         isFollowingUser(currentSessionUid, uid).then(status => setIsFollowing(status)).catch(() => { });
@@ -469,58 +454,103 @@ function ProfileContent({
 
       setFollowersList(directFollowerProfs || []);
       setFollowingList(directFollowingProfs || []);
-      setFollowedProducts(followedProds || []);
       setUserThreads(userThs || []);
       setUserUpvotes(upvotedProds || []);
       setUserReviews(userRevs || []);
-
-      const userSts = (allStories || []).filter(s => s.user_id === uid);
-      setUserStories(userSts);
-
-      // Process Pacts
-      try {
-        if (dbPacts && Array.isArray(dbPacts) && dbPacts.length > 0) {
-          const formatted = dbPacts.map((pact: any) => {
-            const isUser1 = pact.user_1?.id === uid || pact.user_1 === uid;
-            const partner = isUser1 ? pact.user_2 : pact.user_1;
-            const yourProduct = isUser1 ? pact.product_1 : pact.product_2;
-            const theirProduct = isUser1 ? pact.product_2 : pact.product_1;
-
-            return {
-              id: pact.id,
-              partnerName: partner?.full_name || "Builder",
-              partnerTrust: "100 TRUST",
-              partnerAvatar: partner?.avatar_url || "https://images.unsplash.com/photo-1522075469751-3a6694fb2f61?auto=format&fit=crop&w=80&q=80",
-              pactSince: new Date(pact.created_at || Date.now()).toLocaleDateString('en-US', { month: 'short', day: 'numeric', year: 'numeric' }).toUpperCase(),
-              description: `A two-way upvote on IndiHunt. Show up when their day comes — they'll show up for yours.`,
-              yourLaunch: {
-                name: yourProduct?.name || "Product",
-                logoUrl: yourProduct?.logo_url || "",
-                date: new Date(yourProduct?.scheduled_for || Date.now()).toLocaleDateString('en-US', { month: 'short', day: 'numeric', year: 'numeric' }),
-                status: "they-upvoted"
-              },
-              theirLaunch: {
-                name: theirProduct?.name || "Partner Launch",
-                logoUrl: theirProduct?.logo_url || "",
-                date: new Date(theirProduct?.scheduled_for || Date.now()).toLocaleDateString('en-US', { month: 'short', day: 'numeric', year: 'numeric' }),
-                status: pact.status === "completed" ? "you-upvoted" : "you-upvote"
-              }
-            };
-          });
-          setPacts(formatted);
-        } else {
-          setPacts([]);
-        }
-      } catch (e) {
-        console.error("Error loading pacts:", e);
-        setPacts([]);
-      }
     } catch (err) {
       console.error(err);
     } finally {
       setIsLoading(false);
     }
   };
+
+  // Lazy-fetch tab-specific datasets only when the corresponding tab is activated
+  useEffect(() => {
+    const uid = profile?.id;
+    if (!uid || loadedUidRef.current !== uid) return;
+    if (loadedTabsRef.current.has(activeTab)) return;
+
+    let cancelled = false;
+    const currentSessionUid = reduxUser?.id || user?.id;
+    const isOwn = isOwnProfile || (uid === currentSessionUid) || (!targetUserId && !targetUsername);
+
+    const loadTabData = async () => {
+      loadedTabsRef.current.add(activeTab);
+      try {
+        if (activeTab === "collection") {
+          const [cols, allProds] = await Promise.all([
+            getUserCollections(uid),
+            availableProducts.length === 0 ? getProducts() : Promise.resolve(availableProducts),
+          ]);
+          if (!cancelled) {
+            setCollections(cols);
+            if (availableProducts.length === 0) setAvailableProducts(allProds);
+          }
+        } else if (activeTab === "stacks") {
+          const [stack, allProds] = await Promise.all([
+            getUserStack(uid),
+            availableProducts.length === 0 ? getProducts() : Promise.resolve(availableProducts),
+          ]);
+          if (!cancelled) {
+            setUserStack(stack);
+            if (availableProducts.length === 0) setAvailableProducts(allProds);
+          }
+        } else if (activeTab === "campaigns" && isOwn) {
+          const camps = await getAdCampaigns(uid);
+          if (!cancelled) setCampaigns(camps || []);
+        } else if (activeTab === "stories") {
+          const allStories = await getStories();
+          if (!cancelled) setUserStories((allStories || []).filter((s) => s.user_id === uid));
+        } else if (activeTab === "activity") {
+          const followedProds = await getUserFollowedProductsList(uid);
+          if (!cancelled) setFollowedProducts(followedProds || []);
+        } else if (activeTab === "pacts") {
+          const dbPacts = await getUserPactsList(uid);
+          if (cancelled) return;
+          if (dbPacts && Array.isArray(dbPacts) && dbPacts.length > 0) {
+            const formatted = dbPacts.map((pact: any) => {
+              const isUser1 = pact.user_1?.id === uid || pact.user_1 === uid;
+              const partner = isUser1 ? pact.user_2 : pact.user_1;
+              const yourProduct = isUser1 ? pact.product_1 : pact.product_2;
+              const theirProduct = isUser1 ? pact.product_2 : pact.product_1;
+
+              return {
+                id: pact.id,
+                partnerName: partner?.full_name || "Builder",
+                partnerTrust: "100 TRUST",
+                partnerAvatar: partner?.avatar_url || "https://images.unsplash.com/photo-1522075469751-3a6694fb2f61?auto=format&fit=crop&w=80&q=80",
+                pactSince: new Date(pact.created_at || Date.now()).toLocaleDateString('en-US', { month: 'short', day: 'numeric', year: 'numeric' }).toUpperCase(),
+                description: `A two-way upvote on IndiHunt. Show up when their day comes — they'll show up for yours.`,
+                yourLaunch: {
+                  name: yourProduct?.name || "Product",
+                  logoUrl: yourProduct?.logo_url || "",
+                  date: new Date(yourProduct?.scheduled_for || Date.now()).toLocaleDateString('en-US', { month: 'short', day: 'numeric', year: 'numeric' }),
+                  status: "they-upvoted"
+                },
+                theirLaunch: {
+                  name: theirProduct?.name || "Partner Launch",
+                  logoUrl: theirProduct?.logo_url || "",
+                  date: new Date(theirProduct?.scheduled_for || Date.now()).toLocaleDateString('en-US', { month: 'short', day: 'numeric', year: 'numeric' }),
+                  status: pact.status === "completed" ? "you-upvoted" : "you-upvote"
+                }
+              };
+            });
+            setPacts(formatted);
+          } else {
+            setPacts([]);
+          }
+        }
+      } catch (e) {
+        loadedTabsRef.current.delete(activeTab);
+        console.error(`Error loading ${activeTab} tab:`, e);
+      }
+    };
+
+    loadTabData();
+    return () => {
+      cancelled = true;
+    };
+  }, [activeTab, profile?.id, isOwnProfile, reduxUser?.id, user?.id, targetUserId, targetUsername, availableProducts.length]);
 
   const handleUpdateCampaignStatus = async (campId: string, currentStatus: string) => {
     const nextStatus = currentStatus === "active" ? "paused" : "active";
@@ -551,8 +581,7 @@ function ProfileContent({
   };
 
   const handleFollowUser = async () => {
-    const sessionResult = await supabase?.auth.getSession();
-    const currentSessionUid = sessionResult?.data?.session?.user?.id;
+    const currentSessionUid = reduxUser?.id || user?.id;
     if (!currentSessionUid) {
       dispatch(setAuthModalOpen(true));
       return;

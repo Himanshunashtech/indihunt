@@ -63,7 +63,16 @@ export async function GET(request: NextRequest) {
     }
 
     if (logoUrl && logoUrl.trim().length > 0) {
-      return NextResponse.redirect(logoUrl, 302);
+      const trimmed = logoUrl.trim();
+      if (trimmed.startsWith('/') && !trimmed.startsWith('//')) {
+        return NextResponse.redirect(new URL(trimmed, request.url), 302);
+      }
+      try {
+        const parsed = new URL(trimmed);
+        if (parsed.protocol === 'https:' || parsed.protocol === 'http:') {
+          return NextResponse.redirect(parsed.toString(), 302);
+        }
+      } catch {}
     }
 
     if (websiteUrl) {

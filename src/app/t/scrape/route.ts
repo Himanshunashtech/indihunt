@@ -1,30 +1,61 @@
 import { NextRequest } from 'next/server';
 import { apiSuccessSecure, apiFailure } from '@/lib/api/response';
+import { createServerSupabaseClient } from '@/lib/supabase/server';
 
 export const dynamic = 'force-dynamic';
 
 const UA = 'Mozilla/5.0 (Windows NT 10.0; Win64; x64) AppleWebKit/537.36 (KHTML, like Gecko) Chrome/116.0.0.0 Safari/537.36';
 const FETCH_TIMEOUT_MS = 8000;
 const MAX_GALLERY = 5;
+const MAX_RESPONSE_BYTES = 2 * 1024 * 1024; // 2MB
+const MAX_REDIRECTS = 3;
+
+function isPrivateIpv4Tuple(a: number, b: number): boolean {
+  return (
+    a === 10 ||
+    a === 127 ||
+    a === 0 ||
+    (a === 169 && b === 254) ||
+    (a === 172 && b >= 16 && b <= 31) ||
+    (a === 192 && b === 168) ||
+    (a === 100 && b >= 64 && b <= 127)
+  );
+}
 
 function isPrivateHostOrIp(hostname: string): boolean {
-  if (['localhost', '127.0.0.1', '0.0.0.0', '::1'].includes(hostname)) return true;
+  const clean = hostname.toLowerCase().replace(/^\[|\]$/g, '');
+  if (
+    ['localhost', '127.0.0.1', '0.0.0.0', '::1', '::', 'metadata.google.internal'].includes(clean) ||
+    clean.endsWith('.local') ||
+    clean.endsWith('.internal') ||
+    clean.endsWith('.localhost')
+  ) {
+    return true;
+  }
+
+  // Block integer/hex/octal IP representations (e.g., 2130706433 or 0x7f000001)
+  if (/^\d+$/.test(clean) || /^0x[0-9a-f]+$/i.test(clean)) {
+    return true;
+  }
+
   const ipv4Regex = /^(\d{1,3})\.(\d{1,3})\.(\d{1,3})\.(\d{1,3})$/;
-  const match = hostname.match(ipv4Regex);
+  const match = clean.match(ipv4Regex);
   if (match) {
     const [, a, b] = match.map(Number);
-    return (
-      a === 10 ||
-      a === 127 ||
-      (a === 169 && b === 254) ||
-      (a === 172 && b >= 16 && b <= 31) ||
-      (a === 192 && b === 168) ||
-      a === 0
-    );
+    return isPrivateIpv4Tuple(a, b);
   }
-  if (hostname.includes(':')) {
-    const lower = hostname.toLowerCase();
-    return lower === '::1' || lower.startsWith('fc') || lower.startsWith('fd') || lower.startsWith('fe80');
+
+  if (clean.includes(':')) {
+    if (clean.startsWith('::ffff:')) {
+      const v4Part = clean.slice(7);
+      const v4Match = v4Part.match(ipv4Regex);
+      if (v4Match) {
+        const [, a, b] = v4Match.map(Number);
+        return isPrivateIpv4Tuple(a, b);
+      }
+      return true;
+    }
+    return clean === '::1' || clean === '::' || clean.startsWith('fc') || clean.startsWith('fd') || clean.startsWith('fe80');
   }
   return false;
 }
@@ -33,6 +64,9 @@ async function assertSafeUrl(rawUrl: string) {
   const parsed = new URL(rawUrl);
   if (!['http:', 'https:'].includes(parsed.protocol)) {
     throw new Error('Only http/https URLs are allowed');
+  }
+  if (parsed.username || parsed.password) {
+    throw new Error('URL credentials are not allowed');
   }
   const hostname = parsed.hostname;
   if (isPrivateHostOrIp(hostname)) throw new Error('Blocked host (private IP or localhost)');
@@ -95,6 +129,12 @@ const FALLBACK_LOGO = (hostname: string) =>
   `https://www.google.com/s2/favicons?sz=128&domain=${hostname}`;
 
 export async function POST(request: NextRequest) {
+  const supabase = await createServerSupabaseClient();
+  const { data: { user }, error: authErr } = await supabase.auth.getUser();
+  if (authErr || !user) {
+    return apiFailure('Unauthorized', 401);
+  }
+
   let parsedUrl: URL;
   try {
     const { url } = await request.json();
@@ -121,19 +161,46 @@ export async function POST(request: NextRequest) {
   try {
     const controller = new AbortController();
     const timeout = setTimeout(() => controller.abort(), FETCH_TIMEOUT_MS);
-    const response = await fetch(parsedUrl.toString(), {
-      headers: { 'User-Agent': UA },
-      redirect: 'follow',
-      signal: controller.signal,
-      next: { revalidate: 0 },
-    });
+
+    let currentUrl = parsedUrl;
+    let response: Response | null = null;
+    for (let hop = 0; hop <= MAX_REDIRECTS; hop++) {
+      response = await fetch(currentUrl.toString(), {
+        headers: { 'User-Agent': UA },
+        redirect: 'manual',
+        signal: controller.signal,
+        next: { revalidate: 0 },
+      });
+
+      if (response.status >= 300 && response.status < 400) {
+        const location = response.headers.get('location');
+        if (!location || hop === MAX_REDIRECTS) {
+          clearTimeout(timeout);
+          return fallback();
+        }
+        const nextUrl = new URL(location, currentUrl);
+        currentUrl = await assertSafeUrl(nextUrl.toString());
+        continue;
+      }
+      break;
+    }
+
     clearTimeout(timeout);
-    if (!response.ok) return fallback();
+    if (!response || !response.ok) return fallback();
 
     const contentType = response.headers.get('content-type') || '';
     if (!contentType.includes('text/html')) return fallback();
 
-    html = await response.text();
+    const contentLengthHeader = response.headers.get('content-length');
+    if (contentLengthHeader && parseInt(contentLengthHeader, 10) > MAX_RESPONSE_BYTES) {
+      return apiFailure('Response exceeds maximum allowed size (2MB)', 413);
+    }
+
+    const buf = await response.arrayBuffer();
+    if (buf.byteLength > MAX_RESPONSE_BYTES) {
+      return apiFailure('Response exceeds maximum allowed size (2MB)', 413);
+    }
+    html = new TextDecoder('utf-8').decode(buf);
   } catch {
     return fallback();
   }

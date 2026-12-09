@@ -1,10 +1,11 @@
 "use client";
 
 import React, { useState, useEffect, useRef } from "react";
+import dynamic from "next/dynamic";
 import { useRouter } from "next/navigation";
 import { QueryClientProvider } from "@tanstack/react-query";
 import { Provider } from "react-redux";
-import { store, useAppDispatch, setUser, setProfile } from "@/lib/store";
+import { store, useAppDispatch, useAppSelector, setUser, setProfile } from "@/lib/store";
 import { supabase, updateUserStreak, clearCache, getUserProfile, getUserUpvotedProductIds } from "@/lib/supabase";
 import { queryClient } from "@/lib/queryClient";
 import { dataOrchestrator } from "@/lib/dataOrchestrator";
@@ -12,12 +13,16 @@ import { useRealtimeSync } from "@/hooks/useDb";
 
 import { WebSocketProvider } from "@/components/WebSocketProvider";
 
-import LaunchScheduleWidget from "@/components/LaunchScheduleWidget";
 import { Toaster } from "sonner";
+
+const AuthModal = dynamic(() => import("@/components/AuthModal"), { ssr: false });
+const CookieConsentBanner = dynamic(() => import("@/components/CookieConsentBanner"), { ssr: false });
+const LaunchScheduleWidget = dynamic(() => import("@/components/LaunchScheduleWidget"), { ssr: false });
 
 
 function AuthInitializer({ children, initialUser }: { children: React.ReactNode; initialUser?: any }) {
   const dispatch = useAppDispatch();
+  const authModalOpen = useAppSelector((state) => state.ui.authModalOpen);
   const router = useRouter();
   const [currentUser, setCurrentUser] = useState<any>(() => initialUser || null);
   const streakUpdated = useRef(false);
@@ -220,7 +225,9 @@ function AuthInitializer({ children, initialUser }: { children: React.ReactNode;
   return (
     <>
       {children}
-      <LaunchScheduleWidget />
+      {currentUser && <LaunchScheduleWidget />}
+      {authModalOpen && <AuthModal />}
+      <CookieConsentBanner />
     </>
   );
 }

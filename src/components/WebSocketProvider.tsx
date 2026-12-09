@@ -125,15 +125,23 @@ export function WebSocketProvider({ children }: { children: React.ReactNode }) {
       } else {
         // Transient channel for publishing only: subscribe, send, and cleanly remove
         const tempChannel = supabase.channel(room);
+        let cleanedUp = false;
+        const cleanupTempChannel = () => {
+          if (cleanedUp) return;
+          cleanedUp = true;
+          clearTimeout(fallbackTimer);
+          supabase?.removeChannel(tempChannel);
+        };
+        const fallbackTimer = setTimeout(cleanupTempChannel, 10000);
         tempChannel.subscribe((status) => {
           if (status === "SUBSCRIBED") {
             tempChannel.send({
               type: "broadcast",
               event: eventName,
               payload: data,
-            }).finally(() => {
-              supabase?.removeChannel(tempChannel);
-            });
+            }).finally(cleanupTempChannel);
+          } else if (status === "CHANNEL_ERROR" || status === "TIMED_OUT" || status === "CLOSED") {
+            cleanupTempChannel();
           }
         });
       }

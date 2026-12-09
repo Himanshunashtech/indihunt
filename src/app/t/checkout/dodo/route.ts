@@ -1,5 +1,6 @@
-import { NextRequest, NextResponse } from 'next/server';
-import { apiSuccess, apiSuccessSecure, apiFailure } from '@/lib/api/response';
+import { NextRequest } from 'next/server';
+import { apiSuccess, apiFailure } from '@/lib/api/response';
+import { createServerSupabaseClient } from '@/lib/supabase/server';
 
 export const dynamic = 'force-dynamic';
 
@@ -13,6 +14,12 @@ export async function HEAD() {
 
 export async function POST(req: NextRequest | Request) {
   try {
+    const supabase = await createServerSupabaseClient();
+    const { data: { user }, error: authErr } = await supabase.auth.getUser();
+    if (authErr || !user) {
+      return apiFailure('Unauthorized', 401);
+    }
+
     const {
       campaignId,
       amount,
@@ -21,7 +28,6 @@ export async function POST(req: NextRequest | Request) {
       customerName,
       userEmail,
       productId,
-      userId,
       headline,
       description,
       cta_text,
@@ -30,6 +36,9 @@ export async function POST(req: NextRequest | Request) {
       target_impressions,
       destination_url,
     } = await req.json();
+
+    const effectiveUserId = user.id;
+    const effectiveEmail = user.email || userEmail || '';
 
     const DODO_CHECKOUT_LINK = process.env.NEXT_PUBLIC_DODO_CHECKOUT_LINK || process.env.DODO_CHECKOUT_LINK;
     const DODO_PAYMENTS_API_KEY = process.env.DODO_PAYMENTS_API_KEY;
@@ -44,26 +53,31 @@ export async function POST(req: NextRequest | Request) {
 
     const baseUrl = isLive ? 'https://live.dodopayments.com' : 'https://test.dodopayments.com';
 
-    const origin = req.headers.get('origin') || req.headers.get('referer');
-    let requestHost = 'https://indihunt.in';
-    if (origin) {
-      try {
-        requestHost = new URL(origin).origin;
-      } catch {}
-    }
-    const siteUrl = process.env.NEXT_PUBLIC_SITE_URL?.replace(/\/$/, '') || requestHost;
-    const returnUrl = `${siteUrl}/?payment_status=success&gateway=dodo&campaign_id=${campaignId || ''}&product_id=${productId || ''}&user_id=${userId || ''}&amount=${amount || 1199}`;
+    const configuredSiteUrl = process.env.NEXT_PUBLIC_SITE_URL?.replace(/\/$/, '');
+    const siteUrl = configuredSiteUrl && /^https?:\/\//i.test(configuredSiteUrl)
+      ? configuredSiteUrl
+      : 'https://indihunt.in';
 
-    const actualCustomerName = customerName || userName || (userEmail ? userEmail.split('@')[0] : 'IndiHunt Maker');
+    const returnParams = new URLSearchParams({
+      payment_status: 'success',
+      gateway: 'dodo',
+      campaign_id: String(campaignId || ''),
+      product_id: String(productId || ''),
+      user_id: effectiveUserId,
+      amount: String(amount || 1199),
+    });
+    const returnUrl = `${siteUrl}/?${returnParams.toString()}`;
+
+    const actualCustomerName = customerName || userName || (effectiveEmail ? effectiveEmail.split('@')[0] : 'IndiHunt Maker');
     const actualCampaignName = name || 'Sponsored Ad Campaign';
 
     if (DODO_CHECKOUT_LINK) {
       const checkoutUrl = new URL(DODO_CHECKOUT_LINK);
-      if (userEmail) checkoutUrl.searchParams.set('email', userEmail);
+      if (effectiveEmail) checkoutUrl.searchParams.set('email', effectiveEmail);
       if (actualCustomerName) checkoutUrl.searchParams.set('fullName', actualCustomerName);
       if (campaignId) checkoutUrl.searchParams.set('metadata[campaignId]', campaignId);
       if (productId) checkoutUrl.searchParams.set('metadata[productId]', productId);
-      if (userId) checkoutUrl.searchParams.set('metadata[userId]', userId);
+      checkoutUrl.searchParams.set('metadata[userId]', effectiveUserId);
       checkoutUrl.searchParams.set('redirect_url', returnUrl);
 
       return apiSuccess({ url: checkoutUrl.toString(), provider: 'dodo', campaignId });
@@ -72,15 +86,15 @@ export async function POST(req: NextRequest | Request) {
     if (DODO_PAYMENTS_API_KEY) {
       const sessionPayload: any = {
         customer: {
-          email: userEmail || 'maker@indihunt.in',
+          email: effectiveEmail || 'maker@indihunt.in',
           name: actualCustomerName,
         },
         return_url: returnUrl,
         metadata: {
           campaignId: campaignId || '',
           productId: productId || '',
-          userId: userId || '',
-          userEmail: userEmail || '',
+          userId: effectiveUserId,
+          userEmail: effectiveEmail,
           name: actualCampaignName,
           headline: headline || '',
           description: description || '',

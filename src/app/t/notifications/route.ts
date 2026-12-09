@@ -7,13 +7,19 @@ export const dynamic = 'force-dynamic';
 
 export async function GET(request: NextRequest) {
   try {
-    const { searchParams } = new URL(request.url);
-    const userId = searchParams.get('userId') || searchParams.get('user_id');
-    const limit = parseInt(searchParams.get('limit') || '50', 10);
-
-    if (!userId) {
-      return apiFailure('Missing userId parameter', 400);
+    const supabase = await createServerSupabaseClient();
+    const { data: { user }, error: authErr } = await supabase.auth.getUser();
+    if (authErr || !user) {
+      return apiFailure('Unauthorized', 401);
     }
+
+    const { searchParams } = new URL(request.url);
+    const requestedUserId = searchParams.get('userId') || searchParams.get('user_id');
+    if (requestedUserId && requestedUserId !== user.id) {
+      return apiFailure('Forbidden', 403);
+    }
+    const userId = user.id;
+    const limit = Math.min(Math.max(parseInt(searchParams.get('limit') || '50', 10) || 50, 1), 100);
 
     if (!isValidUUID(userId)) {
       const countOnly = searchParams.get('count_only') === 'true' || searchParams.get('unread_count') === 'true';
@@ -32,7 +38,6 @@ export async function GET(request: NextRequest) {
         return apiSuccessSecure(cachedCount);
       }
 
-      const supabase = await createServerSupabaseClient();
       const { count, error } = await supabase
         .from('notifications')
         .select('*', { count: 'exact', head: true })
@@ -46,8 +51,6 @@ export async function GET(request: NextRequest) {
       await setCachedData(cacheKey, result, 30);
       return apiSuccessSecure(result);
     }
-
-    const supabase = await createServerSupabaseClient();
 
     let notifs: any[] = [];
 
@@ -86,15 +89,20 @@ export async function GET(request: NextRequest) {
 
 export async function POST(request: NextRequest) {
   try {
-    const body = await request.json();
-    const { userId, user_id, actorId, actor_id, title, message, type, link, entity_type, entityType, entity_id, entityId, data } = body;
-    const targetUserId = userId || user_id;
-
-    if (!targetUserId) {
-      return apiFailure('Missing required user_id', 400);
+    const supabase = await createServerSupabaseClient();
+    const { data: { user }, error: authErr } = await supabase.auth.getUser();
+    if (authErr || !user) {
+      return apiFailure('Unauthorized', 401);
     }
 
-    const supabase = await createServerSupabaseClient();
+    const body = await request.json();
+    const { userId, user_id, actorId, actor_id, title, message, type, link, entity_type, entityType, entity_id, entityId, data } = body;
+    const requestedUserId = userId || user_id;
+    if (requestedUserId && requestedUserId !== user.id) {
+      return apiFailure('Forbidden', 403);
+    }
+    const targetUserId = user.id;
+
     const notificationData = {
       title,
       message: message || '',
@@ -106,7 +114,7 @@ export async function POST(request: NextRequest) {
       .from('notifications')
       .insert({
         user_id: targetUserId,
-        actor_id: actorId || actor_id || null,
+        actor_id: actorId || actor_id || user.id,
         type: type || 'system',
         entity_type: entity_type || entityType || null,
         entity_id: entity_id || entityId || null,
@@ -133,14 +141,23 @@ export async function POST(request: NextRequest) {
 
 export async function PUT(request: NextRequest) {
   try {
+    const supabase = await createServerSupabaseClient();
+    const { data: { user }, error: authErr } = await supabase.auth.getUser();
+    if (authErr || !user) {
+      return apiFailure('Unauthorized', 401);
+    }
+
     const body = await request.json();
     const { notificationId, id, userId, user_id, markAll } = body;
 
     const notifId = notificationId || id;
-    const targetUserId = userId || user_id;
-    const supabase = await createServerSupabaseClient();
+    const requestedUserId = userId || user_id;
+    if (requestedUserId && requestedUserId !== user.id) {
+      return apiFailure('Forbidden', 403);
+    }
+    const targetUserId = user.id;
 
-    if (markAll && targetUserId) {
+    if (markAll) {
       const { error } = await supabase
         .from('notifications')
         .update({ read: true })
@@ -159,20 +176,19 @@ export async function PUT(request: NextRequest) {
       const { error } = await supabase
         .from('notifications')
         .update({ read: true })
-        .eq('id', notifId);
+        .eq('id', notifId)
+        .eq('user_id', targetUserId);
 
       if (error) return apiFailure(error.message, 500);
 
-      if (targetUserId) {
-        await Promise.allSettled([
-          invalidateCache(`notif_count:${targetUserId}`),
-          invalidateCache(`bootstrap:${targetUserId}`),
-        ]);
-      }
+      await Promise.allSettled([
+        invalidateCache(`notif_count:${targetUserId}`),
+        invalidateCache(`bootstrap:${targetUserId}`),
+      ]);
       return apiSuccessSecure({ success: true, id: notifId, read: true });
     }
 
-    return apiFailure('Missing notificationId or markAll+userId', 400);
+    return apiFailure('Missing notificationId or markAll', 400);
   } catch (error: any) {
     return apiFailure(error?.message || 'Failed to update notification', 500);
   }
@@ -180,14 +196,22 @@ export async function PUT(request: NextRequest) {
 
 export async function DELETE(request: NextRequest) {
   try {
+    const supabase = await createServerSupabaseClient();
+    const { data: { user }, error: authErr } = await supabase.auth.getUser();
+    if (authErr || !user) {
+      return apiFailure('Unauthorized', 401);
+    }
+
     const { searchParams } = new URL(request.url);
     const notificationId = searchParams.get('id') || searchParams.get('notificationId');
-    const userId = searchParams.get('userId') || searchParams.get('user_id');
+    const requestedUserId = searchParams.get('userId') || searchParams.get('user_id');
+    if (requestedUserId && requestedUserId !== user.id) {
+      return apiFailure('Forbidden', 403);
+    }
+    const userId = user.id;
     const clearAll = searchParams.get('clearAll') === 'true';
 
-    const supabase = await createServerSupabaseClient();
-
-    if (clearAll && userId) {
+    if (clearAll) {
       const { error } = await supabase
         .from('notifications')
         .delete()
@@ -206,20 +230,19 @@ export async function DELETE(request: NextRequest) {
       const { error } = await supabase
         .from('notifications')
         .delete()
-        .eq('id', notificationId);
+        .eq('id', notificationId)
+        .eq('user_id', userId);
 
       if (error) return apiFailure(error.message, 500);
 
-      if (userId) {
-        await Promise.allSettled([
-          invalidateCache(`notif_count:${userId}`),
-          invalidateCache(`bootstrap:${userId}`),
-        ]);
-      }
+      await Promise.allSettled([
+        invalidateCache(`notif_count:${userId}`),
+        invalidateCache(`bootstrap:${userId}`),
+      ]);
       return apiSuccessSecure({ deleted: true, id: notificationId });
     }
 
-    return apiFailure('Missing notificationId or clearAll+userId', 400);
+    return apiFailure('Missing notificationId or clearAll', 400);
   } catch (error: any) {
     return apiFailure(error?.message || 'Failed to delete notification', 500);
   }

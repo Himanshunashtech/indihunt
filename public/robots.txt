@@ -4,9 +4,13 @@ Allow: /
 Allow: /pages
 Allow: /page/
 Disallow: /api/
+Disallow: /t/
 Disallow: /auth/
+Disallow: /admin/
 Disallow: /my-products/
 Disallow: /profile/settings
+Disallow: /settings
+Disallow: /notifications
 Disallow: /analytics/
 
 User-agent: Googlebot
@@ -14,9 +18,13 @@ Allow: /
 Allow: /pages
 Allow: /page/
 Disallow: /api/
+Disallow: /t/
 Disallow: /auth/
+Disallow: /admin/
 Disallow: /my-products/
 Disallow: /profile/settings
+Disallow: /settings
+Disallow: /notifications
 Disallow: /analytics/
 
 User-agent: Bingbot
@@ -24,33 +32,71 @@ Allow: /
 Allow: /pages
 Allow: /page/
 Disallow: /api/
+Disallow: /t/
 Disallow: /auth/
+Disallow: /admin/
 Disallow: /my-products/
+Disallow: /settings
+Disallow: /notifications
+
+User-agent: Bytespider
+Disallow: /
+
+User-agent: YandexBot
+Disallow: /
+
+User-agent: Baiduspider
+Disallow: /
+
+User-agent: AhrefsBot
+Disallow: /
+
+User-agent: SemrushBot
+Disallow: /
+
+User-agent: MJ12bot
+Disallow: /
+
+User-agent: DotBot
+Disallow: /
+
+User-agent: PetalBot
+Disallow: /
+
+User-agent: ia_archiver
+Disallow: /
+
+User-agent: CCBot
+Disallow: /
 
 User-agent: GPTBot
-Allow: /
+Allow: /mcp
+Allow: /mcp-server
 Allow: /products/
 Allow: /categories
 Allow: /best-products
 Allow: /makers
 Allow: /faq
-Allow: /pages
-Allow: /page/
 Disallow: /api/
+Disallow: /t/
 Disallow: /auth/
+Disallow: /admin/
 Disallow: /my-products/
 Disallow: /analytics/
+Crawl-delay: 10
 
 User-agent: ClaudeBot
-Allow: /
+Allow: /mcp
+Allow: /mcp-server
 Allow: /products/
 Allow: /categories
 Allow: /best-products
-Allow: /pages
-Allow: /page/
 Disallow: /api/
+Disallow: /t/
 Disallow: /auth/
+Disallow: /admin/
 Disallow: /my-products/
+Crawl-delay: 10
 
 User-agent: Google-Extended
 Allow: /
@@ -59,29 +105,36 @@ Allow: /categories
 Allow: /best-products
 Allow: /makers
 Allow: /faq
-Allow: /pages
-Allow: /page/
 Disallow: /api/
+Disallow: /t/
 Disallow: /auth/
+Disallow: /admin/
 Disallow: /my-products/
+Crawl-delay: 10
 
 User-agent: PerplexityBot
-Allow: /
+Allow: /mcp
+Allow: /mcp-server
 Allow: /products/
 Allow: /categories
 Allow: /best-products
-Allow: /pages
-Allow: /page/
 Disallow: /api/
+Disallow: /t/
 Disallow: /auth/
+Disallow: /admin/
+Disallow: /my-products/
+Crawl-delay: 10
 
 User-agent: anthropic-ai
-Allow: /
+Allow: /mcp
+Allow: /mcp-server
 Allow: /products/
 Allow: /categories
-Allow: /pages
-Allow: /page/
 Disallow: /api/
+Disallow: /t/
 Disallow: /auth/
+Disallow: /admin/
+Disallow: /my-products/
+Crawl-delay: 10
 
 Sitemap: https://indihunt.in/sitemap.xml

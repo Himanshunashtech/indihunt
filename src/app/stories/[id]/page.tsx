@@ -21,7 +21,6 @@ import { useAppDispatch, useAppSelector, setAuthModalOpen } from "@/lib/store";
 import RichCommentEditor from "@/components/RichCommentEditor";
 import { UserHoverCard } from "@/components/UserHoverCard";
 import {
-  supabase,
   getStories,
   DEFAULT_STORIES,
   getStoryComments,
@@ -44,7 +43,6 @@ export default function StoryDetailPage() {
 
   const [story, setStory] = useState<Story | null>(null);
   const [comments, setComments] = useState<StoryComment[]>([]);
-  const [currentUser, setCurrentUser] = useState<any>(null);
 
   const [newCommentBody, setNewCommentBody] = useState("");
   const [newCommentError, setNewCommentError] = useState("");
@@ -56,23 +54,10 @@ export default function StoryDetailPage() {
   const [isLoading, setIsLoading] = useState(true);
   const [mounted, setMounted] = useState(false);
 
-  const user = reduxUser || currentUser || (reduxProfile ? { id: reduxProfile.id, user_metadata: { avatar_url: reduxProfile.avatar_url, full_name: reduxProfile.full_name } } : null);
+  const user = reduxUser || (reduxProfile ? { id: reduxProfile.id, user_metadata: { avatar_url: reduxProfile.avatar_url, full_name: reduxProfile.full_name } } : null);
 
   useEffect(() => {
     setMounted(true);
-  }, []);
-
-  useEffect(() => {
-    if (!supabase) return;
-    supabase.auth.getSession().then(({ data: { session } }) => {
-      setCurrentUser(session?.user || null);
-    });
-
-    const { data: { subscription } } = supabase.auth.onAuthStateChange((_event, session) => {
-      setCurrentUser(session?.user || null);
-    });
-
-    return () => subscription.unsubscribe();
   }, []);
 
   useEffect(() => {

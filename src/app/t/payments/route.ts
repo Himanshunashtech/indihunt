@@ -5,16 +5,49 @@ import { apiSuccessSecure, apiFailure } from '@/lib/api/response';
 
 export const dynamic = 'force-dynamic';
 
+async function isAdminUser(supabase: Awaited<ReturnType<typeof createServerSupabaseClient>>, userId: string): Promise<boolean> {
+  const { data } = await supabase
+    .from('profiles')
+    .select('role')
+    .eq('id', userId)
+    .maybeSingle();
+  return data?.role === 'admin';
+}
+
 export async function GET(request: NextRequest) {
   try {
+    const supabase = await createServerSupabaseClient();
+    const { data: { user }, error: authErr } = await supabase.auth.getUser();
+    if (authErr || !user) {
+      return apiFailure('Unauthorized', 401);
+    }
+
     const { searchParams } = new URL(request.url);
-    const userId = searchParams.get('userId');
+    const requestedUserId = searchParams.get('userId');
     const campaignId = searchParams.get('campaignId');
     const all = searchParams.get('all') === 'true';
 
-    const supabase = await createServerSupabaseClient();
+    const admin = await isAdminUser(supabase, user.id);
+
+    if (all && !admin) {
+      return apiFailure('Forbidden - Admin access required', 403);
+    }
+    if (requestedUserId && requestedUserId !== user.id && !admin) {
+      return apiFailure('Forbidden', 403);
+    }
 
     if (campaignId) {
+      if (!admin) {
+        const { data: camp } = await supabase
+          .from('ad_campaigns')
+          .select('user_id')
+          .eq('id', campaignId)
+          .maybeSingle();
+        if (!camp || camp.user_id !== user.id) {
+          return apiFailure('Forbidden', 403);
+        }
+      }
+
       const { data, error } = await supabase
         .from('ad_budget_transactions')
         .select('*')
@@ -25,18 +58,19 @@ export async function GET(request: NextRequest) {
       return apiSuccessSecure(data || []);
     }
 
-    if (userId && !all) {
+    if (!all) {
+      const targetUserId = requestedUserId || user.id;
       let { data, error } = await supabase
         .from('payments')
         .select('*')
-        .eq('user_id', userId)
+        .eq('user_id', targetUserId)
         .order('created_at', { ascending: false });
 
       if (error || !data || data.length === 0) {
         const { data: legacyData } = await supabase
           .from('polar_payments')
           .select('*')
-          .eq('user_id', userId)
+          .eq('user_id', targetUserId)
           .order('created_at', { ascending: false });
         if (legacyData) data = legacyData;
       }
@@ -44,7 +78,7 @@ export async function GET(request: NextRequest) {
       return apiSuccessSecure(data || []);
     }
 
-    // All payments
+    // All payments (admin only)
     const result: PaymentRecord[] = [];
     const { data: dbPayments } = await supabase
       .from('payments')
@@ -102,10 +136,23 @@ export async function GET(request: NextRequest) {
 
 export async function POST(request: NextRequest) {
   try {
+    const supabase = await createServerSupabaseClient();
+    const { data: { user }, error: authErr } = await supabase.auth.getUser();
+    if (authErr || !user) {
+      return apiFailure('Unauthorized', 401);
+    }
+
     const payment = await request.json();
+    const admin = payment.user_id && payment.user_id !== user.id
+      ? await isAdminUser(supabase, user.id)
+      : false;
+    if (payment.user_id && payment.user_id !== user.id && !admin) {
+      return apiFailure('Forbidden', 403);
+    }
+
     const newRecord: PaymentRecord = {
       id: payment.id || `pay_${Date.now()}_${Math.random().toString(36).substring(2, 7)}`,
-      user_id: payment.user_id || 'admin',
+      user_id: admin && payment.user_id ? payment.user_id : user.id,
       campaign_id: payment.campaign_id || null,
       dodo_payment_id: payment.dodo_payment_id || null,
       dodo_customer_id: payment.dodo_customer_id || null,
@@ -119,7 +166,6 @@ export async function POST(request: NextRequest) {
       created_at: new Date().toISOString(),
     };
 
-    const supabase = await createServerSupabaseClient();
     const { data, error } = await supabase
       .from('payments')
       .insert(newRecord)
@@ -148,11 +194,21 @@ export async function POST(request: NextRequest) {
 
 export async function PUT(request: NextRequest) {
   try {
+    const supabase = await createServerSupabaseClient();
+    const { data: { user }, error: authErr } = await supabase.auth.getUser();
+    if (authErr || !user) {
+      return apiFailure('Unauthorized', 401);
+    }
+
+    const admin = await isAdminUser(supabase, user.id);
+    if (!admin) {
+      return apiFailure('Forbidden - Admin access required', 403);
+    }
+
     const body = await request.json();
     const { paymentId, status, notes } = body;
     if (!paymentId) return apiFailure('Missing paymentId', 400);
 
-    const supabase = await createServerSupabaseClient();
     const { error: updateError } = await supabase
       .from('payments')
       .update({ status, metadata: { notes, updated_at: new Date().toISOString() } })

@@ -5,19 +5,17 @@ import { apiSuccessSecure, apiFailure } from '@/lib/api/response';
 export const dynamic = 'force-dynamic';
 
 export async function POST(
-  request: NextRequest,
+  _request: NextRequest,
   { params }: { params: Promise<{ id: string }> }
 ) {
   try {
     const { id } = await params;
-    const body = await request.json();
-    const { userId } = body;
-
-    if (!userId) {
-      return apiFailure('Missing userId', 400);
-    }
-
     const supabase = await createServerSupabaseClient();
+    const { data: authData, error: authErr } = await supabase.auth.getUser();
+    const effectiveUserId = authData?.user?.id;
+    if (authErr || !effectiveUserId) {
+      return apiFailure('Unauthorized: please sign in to upvote', 401);
+    }
 
     // Use admin client if configured to avoid RLS blockages on server mutations, otherwise use server client
     let dbClient: any = supabase;
@@ -29,10 +27,6 @@ export async function POST(
         dbClient = supabase;
       }
     }
-
-    // Try reading session user if available, fallback to provided userId
-    const { data: authData } = await supabase.auth.getUser().catch(() => ({ data: { user: null } }));
-    const effectiveUserId = authData?.user?.id || userId;
 
     // 1. Check if upvote exists
     const { data: existing, error: existingErr } = await dbClient

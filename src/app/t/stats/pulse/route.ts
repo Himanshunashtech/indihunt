@@ -16,6 +16,13 @@ export async function GET(_request: NextRequest) {
 
     const supabase = await createServerSupabaseClient();
     const SPOTLIGHT_COLUMNS = 'id, username, full_name, avatar_url, headline, bio, location, karma_points, streak_count, is_maker';
+
+    const { data: rpcStats, error: rpcErr } = await supabase.rpc('get_platform_pulse_stats');
+    if (!rpcErr && rpcStats) {
+      await setCachedData(cacheKey, rpcStats, 600);
+      return apiSuccessSecure(rpcStats, 200, PUBLIC_CACHE_HEADERS);
+    }
+
     const [makersRes, upvotesRes, threadsRes, productsRes, locationsRes, spotlightRes] = await Promise.all([
       supabase.from('profiles').select('id', { count: 'exact', head: true }),
       supabase.from('upvotes').select('id', { count: 'exact', head: true }),

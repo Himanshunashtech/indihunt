@@ -118,7 +118,7 @@ export function useProducts(currentUserId?: string, initialData?: Product[], ena
       if (guestData && guestData.length > 0) return guestData;
       return undefined;
     },
-    initialDataUpdatedAt: 0,
+    initialDataUpdatedAt: initialData && initialData.length > 0 ? () => Date.now() : undefined,
     placeholderData: (previousData) => {
       if (previousData && previousData.length > 0) return previousData;
       return previousData;
@@ -149,7 +149,7 @@ export function usePromotedProducts(existingProducts?: Product[], initialData?: 
           return initialData;
         }
       : undefined,
-    initialDataUpdatedAt: 0,
+    initialDataUpdatedAt: initialData && initialData.length > 0 ? () => Date.now() : undefined,
     placeholderData: (previousData) => previousData || (initialData && initialData.length > 0 ? initialData : undefined),
   });
 }
@@ -167,7 +167,7 @@ export function useProduct(productId: string, currentUserId?: string, initialDat
       if (guestProduct) return guestProduct;
       return undefined;
     },
-    initialDataUpdatedAt: 0,
+    initialDataUpdatedAt: initialData ? () => Date.now() : undefined,
     placeholderData: (previousData) => {
       if (previousData) return previousData;
       if (productId) {

@@ -15,11 +15,17 @@ export async function PUT(
 ) {
   try {
     const { id } = await params;
-    const body = await request.json();
-    const { userId, body: newBody } = body;
+    const supabase = await createServerSupabaseClient();
+    const { data: { user }, error: authErr } = await supabase.auth.getUser();
+    if (authErr || !user) {
+      return apiFailure('Unauthorized', 401);
+    }
 
-    if (!userId || !newBody) {
-      return apiFailure('Missing userId or comment body', 400);
+    const body = await request.json();
+    const { body: newBody } = body;
+
+    if (!newBody) {
+      return apiFailure('Missing comment body', 400);
     }
 
     const violation = checkContentViolation(newBody);
@@ -27,7 +33,6 @@ export async function PUT(
       return apiFailure(violation.message || 'Content violation detected', 400);
     }
 
-    const supabase = await createServerSupabaseClient();
     let dbClient: any = supabase;
     if (process.env.SUPABASE_SERVICE_ROLE_KEY) {
       try {
@@ -42,8 +47,8 @@ export async function PUT(
       .from('comments')
       .update({ body: newBody, updated_at: new Date().toISOString() })
       .eq('id', id)
-      .eq('user_id', userId)
-      .select('*, user:profiles(id, username, full_name, avatar_url, headline, karma_points, is_maker)')
+      .eq('user_id', user.id)
+      .select('id, product_id, thread_id, user_id, body, parent_id, upvotes_count, created_at, updated_at, user:profiles(id, username, full_name, avatar_url, headline, karma_points, is_maker)')
       .single();
 
     if (error) {
@@ -63,19 +68,17 @@ export async function PUT(
 }
 
 export async function DELETE(
-  request: NextRequest,
+  _request: NextRequest,
   { params }: { params: Promise<{ id: string }> }
 ) {
   try {
     const { id } = await params;
-    const { searchParams } = new URL(request.url);
-    const userId = searchParams.get('userId');
-
-    if (!userId) {
-      return apiFailure('Missing userId parameter', 400);
+    const supabase = await createServerSupabaseClient();
+    const { data: { user }, error: authErr } = await supabase.auth.getUser();
+    if (authErr || !user) {
+      return apiFailure('Unauthorized', 401);
     }
 
-    const supabase = await createServerSupabaseClient();
     let dbClient: any = supabase;
     if (process.env.SUPABASE_SERVICE_ROLE_KEY) {
       try {
@@ -92,7 +95,7 @@ export async function DELETE(
       .eq('id', id)
       .single();
 
-    if (!comment || comment.user_id !== userId) {
+    if (!comment || comment.user_id !== user.id) {
       return apiFailure('Unauthorized to delete this comment', 403);
     }
 
@@ -100,7 +103,7 @@ export async function DELETE(
       .from('comments')
       .delete()
       .eq('id', id)
-      .eq('user_id', userId);
+      .eq('user_id', user.id);
 
     if (error) {
       return apiFailure(error.message, 500);
@@ -123,7 +126,7 @@ export async function DELETE(
       await Promise.allSettled([
         invalidateCache(`comments:thread:${comment.thread_id}`),
         invalidateCache(`thread_detail_${comment.thread_id}`),
-        invalidateCache('threads_all_50'),
+        invalidateCachePattern('threads_'),
       ]);
     }
 

@@ -35,7 +35,7 @@ async function fetchFeed({ category, makerId, cursor, limit }: { category?: stri
   let query = supabase
     .from('products')
     .select(LIST_COLS)
-    .or('is_deleted.is.null,is_deleted.eq.false')
+    .eq('is_deleted', false)
     .order('created_at', { ascending: false })
     .limit(limit);
 
@@ -108,7 +108,7 @@ export async function GET(request: NextRequest) {
         set = new Set();
       }
       const userProducts = products.map((p: any) => ({ ...p, has_upvoted: set.has(p.id) }));
-      return apiSuccessSecure(userProducts, 200);
+      return apiSuccessSecure(userProducts, 200, { 'Cache-Control': 'private, no-store, max-age=0' });
     }
 
     // 2. Direct search, filtered, or paginated queries
@@ -116,8 +116,8 @@ export async function GET(request: NextRequest) {
     const selectCols = checkUrl ? 'id, name, website_url, is_deleted' : (full ? FULL_COLS : LIST_COLS);
     let query = supabase
       .from('products')
-      .select(selectCols, isPaginated ? { count: 'exact' } : undefined)
-      .or('is_deleted.is.null,is_deleted.eq.false');
+      .select(selectCols, isPaginated ? { count: 'estimated' } : undefined)
+      .eq('is_deleted', false);
 
     if (startDate) {
       query = query.gte('created_at', startDate);
@@ -166,13 +166,38 @@ export async function GET(request: NextRequest) {
       }
     }
     if (checkUrl) {
-      query = query.or(`website_url.ilike.%${normalizeUrl(checkUrl)}%`);
+      const safeUrl = normalizeUrl(checkUrl).replace(/[%,()*\\]/g, '');
+      if (safeUrl) {
+        query = query.or(`website_url.ilike.%${safeUrl}%`);
+      }
     } else if (queryStr) {
-      const q = queryStr.replace(/[%,()]/g, ' ').trim();
-      query = query.or(`name.ilike.%${q}%,tagline.ilike.%${q}%,description.ilike.%${q}%`);
+      const q = queryStr.replace(/[%,()*\\]/g, ' ').trim();
+      if (q) {
+        query = query.textSearch('search_vector', q, { type: 'websearch' });
+      }
     }
 
-    const { data, count, error } = await query;
+    let { data, count, error } = await query;
+    if (error && queryStr && (error.code === '42703' || error.message?.includes('search_vector'))) {
+      const q = queryStr.replace(/[%,()*\\]/g, ' ').trim();
+      let fbQuery = supabase
+        .from('products')
+        .select(selectCols, isPaginated ? { count: 'estimated' } : undefined)
+        .eq('is_deleted', false);
+      if (startDate) fbQuery = fbQuery.gte('created_at', startDate);
+      if (endDate) fbQuery = fbQuery.lte('created_at', endDate);
+      fbQuery = sortParam === 'upvotes'
+        ? fbQuery.order('upvotes_count', { ascending: false }).order('created_at', { ascending: false }).order('id', { ascending: true })
+        : fbQuery.order('created_at', { ascending: false }).order('id', { ascending: true });
+      fbQuery = isPaginated ? fbQuery.range(from, to) : fbQuery.limit(limit);
+      if (cursor) fbQuery = fbQuery.lt('created_at', cursor);
+      if (makerId) fbQuery = fbQuery.eq('maker_id', makerId);
+      if (q) fbQuery = fbQuery.or(`name.ilike.%${q}%,tagline.ilike.%${q}%,description.ilike.%${q}%`);
+      const fbRes = await fbQuery;
+      data = fbRes.data;
+      count = fbRes.count;
+      error = fbRes.error;
+    }
     if (error) {
       console.error('[GET /t/products]', error.message);
       return apiFailure(error.message, 500);
@@ -211,7 +236,9 @@ export async function GET(request: NextRequest) {
       }));
     }
 
-    const cacheHeaders = !userId ? PUBLIC_CACHE_HEADERS : undefined;
+    const cacheHeaders = !effectiveReqUserId
+      ? PUBLIC_CACHE_HEADERS
+      : { 'Cache-Control': 'private, no-store, max-age=0' };
 
     if (isPaginated) {
       return apiSuccessSecure({
@@ -230,11 +257,22 @@ export async function GET(request: NextRequest) {
 
 export async function POST(request: NextRequest) {
   try {
-    const body = await request.json();
-    const { name, tagline, description, website_url, logo_url, screenshots, maker_id, tags, scheduled_for, status } = body;
+    const supabase = await createServerSupabaseClient();
+    const { data: { user }, error: authErr } = await supabase.auth.getUser();
+    if (authErr || !user) {
+      return apiFailure('Unauthorized: please sign in to launch a product', 401);
+    }
 
-    if (!name || !tagline || !website_url || !maker_id) {
-      return apiFailure('Missing required fields (name, tagline, website_url, maker_id)', 400);
+    const body = await request.json();
+    const { name, tagline, description, website_url, logo_url, screenshots, maker_id: bodyMakerId, tags, scheduled_for, status } = body;
+
+    if (bodyMakerId && bodyMakerId !== user.id) {
+      return apiFailure('Forbidden: maker_id mismatch', 403);
+    }
+    const maker_id = user.id;
+
+    if (!name || !tagline || !website_url) {
+      return apiFailure('Missing required fields (name, tagline, website_url)', 400);
     }
 
     const nameV = checkContentViolation(name);
@@ -247,8 +285,6 @@ export async function POST(request: NextRequest) {
       const descV = checkContentViolation(description);
       if (descV.hasViolation) return apiFailure(descV.message || 'Content violation in description', 400);
     }
-
-    const supabase = await createServerSupabaseClient();
 
     // Check for duplicate products strictly by normalized URL
     const normSubmitted = normalizeUrl(website_url);

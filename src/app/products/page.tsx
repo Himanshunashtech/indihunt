@@ -25,11 +25,10 @@ import {
   getCachedProducts,
   toggleUpvote,
   Product,
-  supabase,
   getProductSlug
 } from "@/lib/supabase";
 import Navbar from "@/components/Navbar";
-import { useAppDispatch, setAuthModalOpen } from "@/lib/store";
+import { useAppDispatch, useAppSelector, setAuthModalOpen } from "@/lib/store";
 
 // Hierarchy of Topics, Categories & Sub-topics matching Product Hunt / IndiHunt
 interface SubCategoryItem {
@@ -356,7 +355,7 @@ function ProductsContent() {
     return typeof window !== 'undefined' ? getCachedProducts() : [];
   });
   const [totalCount, setTotalCount] = useState<number>(0);
-  const [currentUser, setCurrentUser] = useState<any>(null);
+  const currentUser = useAppSelector((state) => state.auth.user);
   const [currentPage, setCurrentPage] = useState<number>(() => {
     return isNaN(pageParam) || pageParam < 1 ? 1 : pageParam;
   });
@@ -369,18 +368,6 @@ function ProductsContent() {
       setCurrentPage(p);
     }
   }, [searchParams]);
-
-  // Auth Listener
-  useEffect(() => {
-    if (!supabase) return;
-    supabase.auth.getUser().then(({ data }) => {
-      setCurrentUser(data?.user ?? null);
-    });
-    const { data: { subscription } } = supabase.auth.onAuthStateChange((_event, session) => {
-      setCurrentUser(session?.user ?? null);
-    });
-    return () => subscription.unsubscribe();
-  }, []);
 
   // Fetch paginated products slice from DB
   useEffect(() => {

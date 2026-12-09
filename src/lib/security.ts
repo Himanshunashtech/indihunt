@@ -45,7 +45,12 @@ export function sanitizeInput(input: string): string {
 export function inspectSecurityThreats(targetString: string): SecurityCheckResult {
   if (!targetString) return { isThreat: false };
 
-  const decoded = decodeURIComponent(targetString);
+  let decoded = targetString;
+  try {
+    decoded = decodeURIComponent(targetString);
+  } catch {
+    decoded = targetString;
+  }
 
   // Check SQL Injection
   for (const pattern of SQL_INJECTION_PATTERNS) {
@@ -76,16 +81,27 @@ export function inspectSecurityThreats(targetString: string): SecurityCheckResul
  * Formats Strict CORS headers
  */
 export function getStrictCorsHeaders(origin: string | null): Record<string, string> {
-  const allowedOrigin = process.env.NEXT_PUBLIC_SITE_URL || '*';
-  const requestOrigin = origin || '';
+  const siteUrl = process.env.NEXT_PUBLIC_SITE_URL?.replace(/\/+$/, '');
+  const allowedOrigins = new Set<string>([
+    ...(siteUrl ? [siteUrl] : []),
+    'http://localhost:3000',
+    'http://127.0.0.1:3000',
+  ]);
 
-  const isAllowed = allowedOrigin === '*' || allowedOrigin === requestOrigin || requestOrigin.includes('localhost');
+  const normalizedOrigin = origin ? origin.replace(/\/+$/, '') : '';
+  const isAllowedOrigin = Boolean(normalizedOrigin && allowedOrigins.has(normalizedOrigin));
 
-  return {
-    'Access-Control-Allow-Origin': isAllowed ? (origin || '*') : allowedOrigin,
+  const headers: Record<string, string> = {
+    'Access-Control-Allow-Origin': isAllowedOrigin ? normalizedOrigin : (siteUrl || 'https://indihunt.in'),
     'Access-Control-Allow-Methods': 'GET, POST, PUT, PATCH, DELETE, OPTIONS',
     'Access-Control-Allow-Headers': 'Content-Type, Authorization, X-Requested-With, x-request-id',
     'Access-Control-Max-Age': '86400',
-    'Access-Control-Allow-Credentials': 'true'
+    'Vary': 'Origin',
   };
+
+  if (isAllowedOrigin) {
+    headers['Access-Control-Allow-Credentials'] = 'true';
+  }
+
+  return headers;
 }

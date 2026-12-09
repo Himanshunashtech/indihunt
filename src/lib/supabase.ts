@@ -101,8 +101,16 @@ export const supabase = supabaseUrl && supabaseAnonKey
 
 // Module-level in-memory cache + persistent localStorage for instant page reloads
 const clientCache: Record<string, { data: any; timestamp: number }> = {};
+const inFlightCacheRequests = new Map<string, Promise<any>>();
+const MAX_CLIENT_CACHE_ENTRIES = 250;
 const MEMORY_CACHE_TTL = 10 * 60 * 1000; // 10 minutes TTL in memory
 const PERSIST_CACHE_TTL = 60 * 60 * 1000; // 60 minutes TTL in localStorage
+
+const PROFILE_PUBLIC_COLS = 'id, username, full_name, avatar_url, bio, website, github_url, linkedin_url, twitter_url, is_maker, location, headline, karma_points, followers_count, is_verified, streak_count, created_at, tech_stack, is_deactivated, indie_page_enabled, indie_page_theme, indie_page_font, monthly_revenue, onboarding_completed';
+const THREAD_COLS = 'id, title, body, user_id, category, upvotes_count, comments_count, created_at, product_id, slug';
+const COMMENT_COLS = 'id, product_id, thread_id, user_id, parent_id, body, created_at, upvotes_count';
+const REVIEW_COLS = 'id, product_id, user_id, rating, body, created_at, easy_to_use, customizable, reliable, value_for_money, pros, cons, helpful_votes, views, alternatives_vs';
+const BILLBOARD_COLS = 'id, title, image_url, destination_url, is_active, created_at, updated_at, views_count, clicks_count';
 
 export function clearCache(keyPrefix?: string): void {
   if (keyPrefix) {
@@ -177,6 +185,20 @@ function setCachedData(key: string, data: any): void {
     data,
     timestamp: Date.now()
   };
+  if (!(key in clientCache)) {
+    const keys = Object.keys(clientCache);
+    if (keys.length >= MAX_CLIENT_CACHE_ENTRIES) {
+      let oldestKey = keys[0];
+      let oldestTs = clientCache[oldestKey]?.timestamp ?? Infinity;
+      for (const k of keys) {
+        if ((clientCache[k]?.timestamp ?? Infinity) < oldestTs) {
+          oldestTs = clientCache[k].timestamp;
+          oldestKey = k;
+        }
+      }
+      if (oldestKey) delete clientCache[oldestKey];
+    }
+  }
   clientCache[key] = entry;
   try {
     localStorage.setItem(`ih_cache_${key}`, JSON.stringify(entry));
@@ -220,11 +242,24 @@ function withCache<Args extends any[], Ret>(
       }
     }
 
-    const result = await fn(...args);
-    if (result !== undefined && result !== null && (!Array.isArray(result) || result.length > 0)) {
-      setCachedData(key, result);
+    const existingInFlight = inFlightCacheRequests.get(key);
+    if (existingInFlight) {
+      return existingInFlight as Promise<Ret>;
     }
-    return result;
+
+    const reqPromise = fn(...args)
+      .then((result) => {
+        if (result !== undefined && result !== null && (!Array.isArray(result) || result.length > 0)) {
+          setCachedData(key, result);
+        }
+        return result;
+      })
+      .finally(() => {
+        inFlightCacheRequests.delete(key);
+      });
+
+    inFlightCacheRequests.set(key, reqPromise);
+    return reqPromise;
   };
 }
 
@@ -849,60 +884,72 @@ export async function getPaginatedProducts(
       const from = (page - 1) * limit;
       const to = from + limit - 1;
 
-      let query = supabase
-        .from('products')
-        .select(
-          'id,name,tagline,logo_url,website_url,tags,status,scheduled_for,created_at,upvotes_count,comments_count,quality_score,featured,featured_at,editor_pick,never_feature,country,pricing_type,is_open_source,is_deleted,maker_id,worked_on_launch,maker:profiles!maker_id(id,username,full_name,avatar_url,headline,is_maker,is_verified)',
-          { count: 'exact' }
-        )
-        .or('is_deleted.is.null,is_deleted.eq.false');
+      const buildProductsQuery = (useFts: boolean) => {
+        let query = supabase!
+          .from('products')
+          .select(
+            'id,name,tagline,logo_url,website_url,tags,status,scheduled_for,created_at,upvotes_count,comments_count,quality_score,featured,featured_at,editor_pick,never_feature,country,pricing_type,is_open_source,is_deleted,maker_id,worked_on_launch,maker:profiles!maker_id(id,username,full_name,avatar_url,headline,is_maker,is_verified)',
+            { count: 'estimated' }
+          )
+          .eq('is_deleted', false);
 
-      if (startDate) {
-        query = query.gte('created_at', startDate);
-      }
-      if (endDate) {
-        query = query.lte('created_at', endDate);
-      }
-
-      if (category && category !== 'all' && category !== 'All Categories') {
-        const slugKey = category.toLowerCase().replace(/[^a-z0-9]+/g, '-');
-        const catMeta = CATEGORY_REGISTRY[slugKey] ||
-                        Object.values(CATEGORY_REGISTRY).find(c => c.name.toLowerCase() === category.toLowerCase() || c.slug === slugKey);
-
-        const aliases = catMeta ? Array.from(new Set([category, catMeta.name, catMeta.slug, ...catMeta.aliases])) : [category];
-
-        const orClauses: string[] = [];
-        aliases.slice(0, 8).forEach(a => {
-          if (!a) return;
-          orClauses.push(`tags.cs.{${a}}`);
-          if (a.toLowerCase() !== a) orClauses.push(`tags.cs.{${a.toLowerCase()}}`);
-          const cap = a.charAt(0).toUpperCase() + a.slice(1);
-          if (cap !== a && cap !== a.toLowerCase()) orClauses.push(`tags.cs.{${cap}}`);
-        });
-
-        if (orClauses.length > 0) {
-          query = query.or(orClauses.join(','));
-        } else {
-          query = query.contains('tags', [category]);
+        if (startDate) {
+          query = query.gte('created_at', startDate);
         }
-      }
-      if (search) {
-        const q = search.replace(/[%,()]/g, ' ').trim();
-        query = query.or(`name.ilike.%${q}%,tagline.ilike.%${q}%,description.ilike.%${q}%`);
-      }
+        if (endDate) {
+          query = query.lte('created_at', endDate);
+        }
 
-      if (sort === 'upvotes') {
-        query = query
-          .order('upvotes_count', { ascending: false })
-          .order('comments_count', { ascending: false })
-          .order('id', { ascending: false });
-      } else {
-        query = query.order('created_at', { ascending: false }).order('id', { ascending: false });
+        if (category && category !== 'all' && category !== 'All Categories') {
+          const slugKey = category.toLowerCase().replace(/[^a-z0-9]+/g, '-');
+          const catMeta = CATEGORY_REGISTRY[slugKey] ||
+                          Object.values(CATEGORY_REGISTRY).find(c => c.name.toLowerCase() === category.toLowerCase() || c.slug === slugKey);
+
+          const aliases = catMeta ? Array.from(new Set([category, catMeta.name, catMeta.slug, ...catMeta.aliases])) : [category];
+
+          const orClauses: string[] = [];
+          aliases.slice(0, 8).forEach(rawAlias => {
+            const a = rawAlias.replace(/[,()*\\{}]/g, '').trim();
+            if (!a) return;
+            orClauses.push(`tags.cs.{${a}}`);
+            if (a.toLowerCase() !== a) orClauses.push(`tags.cs.{${a.toLowerCase()}}`);
+            const cap = a.charAt(0).toUpperCase() + a.slice(1);
+            if (cap !== a && cap !== a.toLowerCase()) orClauses.push(`tags.cs.{${cap}}`);
+          });
+
+          if (orClauses.length > 0) {
+            query = query.or(orClauses.join(','));
+          } else {
+            query = query.contains('tags', [category]);
+          }
+        }
+        if (search) {
+          const q = search.replace(/[,()*\\]/g, ' ').replace(/%/g, ' ').trim();
+          if (q) {
+            if (useFts) {
+              query = query.textSearch('search_vector', q, { type: 'websearch' });
+            } else {
+              query = query.or(`name.ilike.%${q}%,tagline.ilike.%${q}%,description.ilike.%${q}%`);
+            }
+          }
+        }
+
+        if (sort === 'upvotes') {
+          query = query
+            .order('upvotes_count', { ascending: false })
+            .order('comments_count', { ascending: false })
+            .order('id', { ascending: false });
+        } else {
+          query = query.order('created_at', { ascending: false }).order('id', { ascending: false });
+        }
+
+        return query.range(from, to);
+      };
+
+      let { data, count, error } = await buildProductsQuery(true);
+      if (error && search && (error.code === '42703' || /search_vector/i.test(error.message || ''))) {
+        ({ data, count, error } = await buildProductsQuery(false));
       }
-
-      query = query.range(from, to);
-
-      const { data, count, error } = await query;
       if (!error && data) {
         const now = new Date();
         const prods = data.map((p: any) =>
@@ -1002,29 +1049,42 @@ export async function toggleUpvote(productId: string, userId: string): Promise<{
   // Direct Supabase fallback if secureApiFetch failed
   if (supabase) {
     try {
-      const { data: existing } = await supabase
-        .from('upvotes')
-        .select('id')
-        .eq('product_id', productId)
-        .eq('user_id', userId)
-        .maybeSingle();
-
       let hasUpvoted = false;
-      if (existing) {
-        await supabase.from('upvotes').delete().eq('id', existing.id);
-        hasUpvoted = false;
+      let countVal = 0;
+
+      const { data: rpcData, error: rpcErr } = await supabase.rpc('toggle_product_upvote', {
+        p_product_id: productId,
+        p_user_id: userId,
+      });
+
+      if (!rpcErr && rpcData) {
+        const parsed = typeof rpcData === 'string' ? JSON.parse(rpcData) : rpcData;
+        hasUpvoted = Boolean(parsed.has_upvoted);
+        countVal = typeof parsed.upvotes_count === 'number' ? parsed.upvotes_count : 0;
       } else {
-        await supabase.from('upvotes').insert({ product_id: productId, user_id: userId });
-        hasUpvoted = true;
+        const { data: existing } = await supabase
+          .from('upvotes')
+          .select('id')
+          .eq('product_id', productId)
+          .eq('user_id', userId)
+          .maybeSingle();
+
+        if (existing) {
+          await supabase.from('upvotes').delete().eq('id', existing.id);
+          hasUpvoted = false;
+        } else {
+          await supabase.from('upvotes').insert({ product_id: productId, user_id: userId });
+          hasUpvoted = true;
+        }
+
+        const { count } = await supabase
+          .from('upvotes')
+          .select('*', { count: 'exact', head: true })
+          .eq('product_id', productId);
+
+        countVal = typeof count === 'number' ? count : (hasUpvoted ? 1 : 0);
+        await supabase.from('products').update({ upvotes_count: countVal }).eq('id', productId);
       }
-
-      const { count } = await supabase
-        .from('upvotes')
-        .select('*', { count: 'exact', head: true })
-        .eq('product_id', productId);
-
-      const countVal = typeof count === 'number' ? count : (hasUpvoted ? 1 : 0);
-      await supabase.from('products').update({ upvotes_count: countVal }).eq('id', productId);
 
       if (typeof window !== 'undefined') {
         try {
@@ -1119,12 +1179,12 @@ async function getCommentsRaw(productId?: string, threadId?: string): Promise<Co
     if (supabase && typeof window === 'undefined') {
       let q = supabase
         .from('comments')
-        .select('*, user:profiles(id, username, full_name, avatar_url, headline, karma_points, is_maker)');
+        .select(`${COMMENT_COLS}, user:profiles(id, username, full_name, avatar_url, headline, karma_points, is_maker)`);
       if (actualProductId) q = q.eq('product_id', actualProductId);
       else if (actualThreadId) q = q.eq('thread_id', actualThreadId);
       const { data: serverComments } = await q.order('created_at', { ascending: true });
       if (serverComments) {
-        return buildTree(serverComments as Comment[]);
+        return buildTree((serverComments as unknown) as Comment[]);
       }
       return [];
     }
@@ -1573,7 +1633,7 @@ async function getUserProfileByUsernameRaw(username: string) {
     try {
       const { data } = await supabase
         .from('profiles')
-        .select('*')
+        .select(PROFILE_PUBLIC_COLS)
         .ilike('username', cleaned)
         .maybeSingle();
       if (data) return data as Profile;
@@ -1941,14 +2001,14 @@ async function getThreadsRaw(currentUserId?: string): Promise<Thread[]> {
     try {
       const { data } = await supabase
         .from('threads')
-        .select('*, user:profiles!user_id(id, username, full_name, avatar_url, headline, is_maker, is_verified)')
+        .select(`${THREAD_COLS}, user:profiles!user_id(id, username, full_name, avatar_url, headline, is_maker, is_verified)`)
         .order('created_at', { ascending: false })
         .limit(50);
       if (data && data.length > 0) {
         if (!currentUserId) {
           setRedisCache('public_threads', data, 60).catch(() => { });
         }
-        return data as Thread[];
+        return (data as unknown) as Thread[];
       }
       return [];
     } catch { }
@@ -1981,31 +2041,31 @@ async function getThreadByIdRaw(id: string, currentUserId?: string): Promise<Thr
       if (UUID_REGEX.test(id)) {
         const { data } = await supabase
           .from('threads')
-          .select('*, user:profiles!user_id(id, username, full_name, avatar_url, headline, is_maker, is_verified)')
+          .select(`${THREAD_COLS}, user:profiles!user_id(id, username, full_name, avatar_url, headline, is_maker, is_verified)`)
           .eq('id', id)
           .maybeSingle();
-        if (data) return data as Thread;
+        if (data) return (data as unknown) as Thread;
       }
 
       const { data: slugMatched } = await supabase
         .from('threads')
-        .select('*, user:profiles!user_id(id, username, full_name, avatar_url, headline, is_maker, is_verified)')
+        .select(`${THREAD_COLS}, user:profiles!user_id(id, username, full_name, avatar_url, headline, is_maker, is_verified)`)
         .eq('slug', normalized)
         .limit(3);
       if (slugMatched && slugMatched.length > 0) {
         const exact = slugMatched.find((t: any) => getProductSlug(t.title).toLowerCase() === normalized);
-        return (exact || slugMatched[0]) as Thread;
+        return ((exact || slugMatched[0]) as unknown) as Thread;
       }
 
       const cleanSearch = normalized.replace(/[-_.]+/g, ' ').trim();
       const { data: titleMatched } = await supabase
         .from('threads')
-        .select('*, user:profiles!user_id(id, username, full_name, avatar_url, headline, is_maker, is_verified)')
+        .select(`${THREAD_COLS}, user:profiles!user_id(id, username, full_name, avatar_url, headline, is_maker, is_verified)`)
         .ilike('title', `%${cleanSearch}%`)
         .limit(10);
       if (titleMatched && titleMatched.length > 0) {
         const exact = titleMatched.find((t: any) => getProductSlug(t.title).toLowerCase() === normalized);
-        if (exact) return exact as Thread;
+        if (exact) return (exact as unknown) as Thread;
       }
       return null;
     } catch { }
@@ -2641,11 +2701,11 @@ async function getReviewsRaw(productId: string): Promise<Review[]> {
 
       const { data } = await supabase
         .from('reviews')
-        .select('*, user:profiles(id, username, full_name, avatar_url, headline, karma_points, is_maker)')
+        .select(`${REVIEW_COLS}, user:profiles(id, username, full_name, avatar_url, headline, karma_points, is_maker)`)
         .eq('product_id', productId)
         .order('created_at', { ascending: false })
         .limit(100);
-      const list = (data || []) as Review[];
+      const list = ((data || []) as unknown) as Review[];
       setRedisCache(cacheKey, list, 300).catch(() => { });
       return list;
     } catch {
@@ -4161,15 +4221,15 @@ export async function getLaunchInsights(dateStr?: string): Promise<LaunchInsight
       const activeProductIds = activeProducts.map(p => p.id);
       const { data: commentsData } = await supabase
         .from('comments')
-        .select('*, user:profiles(*)')
+        .select(`${COMMENT_COLS}, user:profiles(${PROFILE_PUBLIC_COLS})`)
         .in('product_id', activeProductIds)
         .order('upvotes_count', { ascending: false })
         .limit(1);
 
       if (commentsData && commentsData.length > 0) {
         const c = commentsData[0];
-        topCommentObj = c as Comment;
-        topCommentUser = c.user as Profile;
+        topCommentObj = (c as unknown) as Comment;
+        topCommentUser = ((Array.isArray(c.user) ? c.user[0] : c.user) as unknown) as Profile;
         topCommentProduct = activeProducts.find(p => p.id === c.product_id) || activeProducts[0];
       }
     } catch { }
@@ -8360,7 +8420,7 @@ export const getHomeProductsDirect = async (limit: number = 30): Promise<Product
     const { data, error } = await supabase
       .from('products')
       .select('id,name,tagline,logo_url,website_url,tags,status,scheduled_for,created_at,upvotes_count,comments_count,quality_score,featured,featured_at,editor_pick,never_feature,country,pricing_type,is_open_source,is_deleted,maker_id,worked_on_launch,maker:profiles!maker_id(id,username,full_name,avatar_url,headline,is_maker,is_verified)')
-      .or('is_deleted.is.null,is_deleted.eq.false')
+      .eq('is_deleted', false)
       .order('created_at', { ascending: false })
       .limit(limit);
 
@@ -8406,7 +8466,7 @@ export const getHomeBillboardsDirect = async (): Promise<BillboardAd[]> => {
     try {
       const { data, error } = await supabase
         .from('billboard_ads')
-        .select('*')
+        .select(BILLBOARD_COLS)
         .eq('is_active', true)
         .order('created_at', { ascending: false });
       if (!error && data && data.length > 0) {
@@ -8530,66 +8590,65 @@ export async function getProductRankServerDirect(targetProduct: Product): Promis
   let similarProducts: Product[] = [];
 
   if (supabase) {
-    try {
-      let query = supabase
-        .from("products")
-        .select(
-          "id, name, tagline, logo_url, website_url, tags, status, scheduled_for, created_at, upvotes_count, comments_count, quality_score, featured, country, pricing_type, is_open_source, is_deleted, maker_id, worked_on_launch, maker:profiles!maker_id(id, username, full_name, avatar_url, headline, is_maker, is_verified)"
-        )
-        .or("is_deleted.is.null,is_deleted.eq.false");
+    let cohortQuery = supabase
+      .from("products")
+      .select(
+        "id, name, tagline, logo_url, website_url, tags, status, scheduled_for, created_at, upvotes_count, comments_count, quality_score, featured, country, pricing_type, is_open_source, is_deleted, maker_id, worked_on_launch, maker:profiles!maker_id(id, username, full_name, avatar_url, headline, is_maker, is_verified)"
+      )
+      .eq("is_deleted", false);
 
-      if (isScheduled) {
-        query = query
-          .eq("status", "scheduled")
-          .gt("scheduled_for", now.toISOString())
-          .order("scheduled_for", { ascending: true })
-          .limit(25);
-      } else if (cohortStart && cohortEnd) {
-        query = query
-          .gte("created_at", cohortStart.toISOString())
-          .lt("created_at", cohortEnd.toISOString())
-          .order("upvotes_count", { ascending: false })
-          .limit(30);
-      } else if (cohortStart) {
-        query = query
-          .gte("created_at", cohortStart.toISOString())
-          .order("upvotes_count", { ascending: false })
-          .limit(30);
-      } else {
-        query = query
-          .order("upvotes_count", { ascending: false })
-          .limit(20);
-      }
-
-      const { data: cohortData } = await query;
-      if (cohortData && cohortData.length > 0) {
-        cohortProducts = (cohortData as unknown) as Product[];
-      }
-    } catch (e) {
-      console.warn("[getProductRankServerDirect] Cohort query failed:", e);
+    if (isScheduled) {
+      cohortQuery = cohortQuery
+        .eq("status", "scheduled")
+        .gt("scheduled_for", now.toISOString())
+        .order("scheduled_for", { ascending: true })
+        .limit(25);
+    } else if (cohortStart && cohortEnd) {
+      cohortQuery = cohortQuery
+        .gte("created_at", cohortStart.toISOString())
+        .lt("created_at", cohortEnd.toISOString())
+        .order("upvotes_count", { ascending: false })
+        .limit(30);
+    } else if (cohortStart) {
+      cohortQuery = cohortQuery
+        .gte("created_at", cohortStart.toISOString())
+        .order("upvotes_count", { ascending: false })
+        .limit(30);
+    } else {
+      cohortQuery = cohortQuery
+        .order("upvotes_count", { ascending: false })
+        .limit(20);
     }
 
-    // 2. Query 3 similar products directly by category tag
-    try {
-      const primaryTag = Array.isArray(targetProduct.tags) && targetProduct.tags.length > 0
-        ? targetProduct.tags[0]
-        : targetProduct.category;
+    const primaryTag = Array.isArray(targetProduct.tags) && targetProduct.tags.length > 0
+      ? targetProduct.tags[0]
+      : targetProduct.category;
 
-      if (primaryTag) {
-        const { data: simData } = await supabase
-          .from("products")
-          .select("id, name, tagline, logo_url, tags, upvotes_count")
-          .or("is_deleted.is.null,is_deleted.eq.false")
-          .contains("tags", [primaryTag])
-          .neq("id", targetProduct.id)
-          .order("upvotes_count", { ascending: false })
-          .limit(3);
+    const [cohortRes, simRes] = await Promise.all([
+      Promise.resolve(cohortQuery).catch((e) => {
+        console.warn("[getProductRankServerDirect] Cohort query failed:", e);
+        return { data: null };
+      }),
+      primaryTag
+        ? Promise.resolve(
+            supabase
+              .from("products")
+              .select("id, name, tagline, logo_url, tags, upvotes_count")
+              .eq("is_deleted", false)
+              .contains("tags", [primaryTag])
+              .neq("id", targetProduct.id)
+              .order("upvotes_count", { ascending: false })
+              .limit(3)
+          ).catch(() => ({ data: null }))
+        : Promise.resolve({ data: null }),
+    ]);
 
-        if (simData && simData.length > 0) {
-          similarProducts = (simData as unknown) as Product[];
-        }
-      }
-    } catch (e) {}
+    if (cohortRes?.data && cohortRes.data.length > 0) {
+      cohortProducts = (cohortRes.data as unknown) as Product[];
+    }
+    if (simRes?.data && simRes.data.length > 0) {
+      similarProducts = (simRes.data as unknown) as Product[];
+    }
   }
 
   // Ensure targetProduct is in cohort

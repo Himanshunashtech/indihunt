@@ -1,6 +1,6 @@
 import { NextRequest } from 'next/server';
 import { createServerSupabaseClient } from '@/lib/supabase/server';
-import { invalidateCache } from '@/lib/redis';
+import { invalidateCache, invalidateCachePattern } from '@/lib/redis';
 import { apiSuccessSecure, apiFailure } from '@/lib/api/response';
 
 export const dynamic = 'force-dynamic';
@@ -8,14 +8,16 @@ export const dynamic = 'force-dynamic';
 // POST /t/thread-upvotes — toggle upvote on a thread
 export async function POST(request: NextRequest) {
   try {
-    const body = await request.json();
-    const { threadId, thread_id, userId, user_id } = body;
-    const tId = threadId || thread_id;
-    const uId = userId || user_id;
-
-    if (!tId || !uId) return apiFailure('threadId and userId are required', 400);
-
     const supabase = await createServerSupabaseClient();
+    const { data: { user }, error: authErr } = await supabase.auth.getUser();
+    if (authErr || !user) return apiFailure('Unauthorized', 401);
+
+    const body = await request.json();
+    const { threadId, thread_id } = body;
+    const tId = threadId || thread_id;
+    const uId = user.id;
+
+    if (!tId) return apiFailure('threadId is required', 400);
 
     // Check if already upvoted
     const { data: existing } = await supabase
@@ -38,8 +40,10 @@ export async function POST(request: NextRequest) {
       .eq('id', tId)
       .single();
 
-    await invalidateCache(`thread:${tId}`);
-    await invalidateCache('threads:all');
+    await Promise.allSettled([
+      invalidateCache(`thread_detail_${tId}`),
+      invalidateCachePattern('threads_'),
+    ]);
 
     return apiSuccessSecure({
       success: true,

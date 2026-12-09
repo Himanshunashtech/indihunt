@@ -36,6 +36,7 @@ interface FaviconProps {
   size?: number;
   alt?: string;
   className?: string;
+  priority?: boolean;
 }
 
 /**
@@ -48,6 +49,7 @@ export default function Favicon({
   size = 48,
   alt = "",
   className = "",
+  priority = false,
 }: FaviconProps) {
   const [stage, setStage] = useState<Stage>(0);
 
@@ -87,7 +89,8 @@ export default function Favicon({
       alt={alt}
       width={size}
       height={size}
-      loading="lazy"
+      loading={priority ? "eager" : "lazy"}
+      fetchPriority={priority ? "high" : "auto"}
       decoding="async"
       referrerPolicy="no-referrer"
       onError={handleError}

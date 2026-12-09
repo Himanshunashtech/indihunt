@@ -19,7 +19,7 @@ import {
   getProductSlug,
   Hunter,
 } from "@/lib/supabase";
-import { useLiveEvents } from "@/hooks/useLiveEvents";
+import dynamic from "next/dynamic";
 import { FeedTabType } from "@/components/home/feed/FeedHeader";
 import { McpAnnouncementBanner } from "@/components/home/McpAnnouncementBanner";
 import {
@@ -44,16 +44,15 @@ import { getInitialTheme, applyTheme, Theme, DEFAULT_THEME } from "@/lib/theme";
 import {
   PaymentBanner,
   PaymentBannerState,
-  CloudRunInteractiveBanner,
-  ClaudeStartupsBanner,
   FeedHeader,
   FeedSection,
   FeedSectionData,
   HomeSidebar,
-  OnboardingModal,
-  BigSearchModal,
-  InviteReviewModal,
 } from "@/components/home";
+
+const OnboardingModal = dynamic(() => import("@/components/home/modals/OnboardingModal"), { ssr: false });
+const BigSearchModal = dynamic(() => import("@/components/home/modals/BigSearchModal"), { ssr: false });
+const InviteReviewModal = dynamic(() => import("@/components/home/modals/InviteReviewModal"), { ssr: false });
 
 interface HomePageClientProps {
   initialProducts?: Product[];
@@ -101,40 +100,6 @@ export default function HomePageClient({
   useEffect(() => {
     setMounted(true);
   }, []);
-
-  // Real-time upvotes subscription (deferred to keep first paint sub-100ms)
-  useEffect(() => {
-    let unsubscribe: (() => void) | undefined;
-    // Skip /t/billboards mount fetch when SSR already provided initialBillboardAds
-    if (initialBillboardAds && initialBillboardAds.length > 0) {
-      return;
-    }
-
-    const timer = setTimeout(() => {
-      unsubscribe = subscribe(
-        "feed",
-        "product_upvoted",
-        (data: { productId: string; upvotes_count: number }) => {
-          queryClient.setQueriesData(
-            { queryKey: ["products"] },
-            (old: any) => {
-              if (!Array.isArray(old)) return old;
-              return old.map((p) =>
-                p.id === data.productId || (p.name && getProductSlug(p.name).toLowerCase() === data.productId.toLowerCase())
-                  ? { ...p, upvotes_count: data.upvotes_count }
-                  : p
-              );
-            }
-          );
-        }
-      );
-    }, 400);
-
-    return () => {
-      clearTimeout(timer);
-      if (unsubscribe) unsubscribe();
-    };
-  }, [subscribe]);
 
   // Sync auth state & onboarding from global Redux store
   const reduxUser = useAppSelector((state) => state.auth.user);
@@ -186,31 +151,6 @@ export default function HomePageClient({
   const [isSearchModalOpen, setIsSearchModalOpen] = useState(false);
   const [modalSearchQuery, setModalSearchQuery] = useState("");
   const [activeFeedTab, setActiveFeedTab] = useState<FeedTabType>("all");
-
-  // Real-Time SSE Listener for Live Upvotes & 12:01 AM Launch Drops
-  useLiveEvents((event) => {
-    if (event.type === "upvote" && event.productId) {
-      queryClient.setQueriesData(
-        { queryKey: ["products"] },
-        (old: any) => {
-          if (!Array.isArray(old)) return old;
-          return old.map((p: any) =>
-            p.id === event.productId
-              ? {
-                  ...p,
-                  upvotes_count:
-                    typeof event.upvotesCount === "number"
-                      ? event.upvotesCount
-                      : (p.upvotes_count || 0) + 1,
-                }
-              : p
-          );
-        }
-      );
-    } else if (event.type === "launch_drop") {
-      queryClient.invalidateQueries({ queryKey: ["products"] });
-    }
-  });
   const [upcomingLimit, setUpcomingLimit] = useState<number>(20);
   const [expandedSections, setExpandedSections] = useState<
     Record<string, boolean>
@@ -1258,44 +1198,50 @@ export default function HomePageClient({
       </div>
 
       {/* Dynamic Modals */}
-      <OnboardingModal
-        open={showOnboarding}
-        currentUser={currentUser}
-        onboardName={onboardName}
-        setOnboardName={setOnboardName}
-        onboardUsername={onboardUsername}
-        setOnboardUsername={setOnboardUsername}
-        onboardLinkedIn={onboardLinkedIn}
-        setOnboardLinkedIn={setOnboardLinkedIn}
-        onboardTwitter={onboardTwitter}
-        setOnboardTwitter={setOnboardTwitter}
-        onboardHeadline={onboardHeadline}
-        setOnboardHeadline={setOnboardHeadline}
-        onboardNewsletterLeaderboard={onboardNewsletterLeaderboard}
-        setOnboardNewsletterLeaderboard={setOnboardNewsletterLeaderboard}
-        onboardNewsletterRoundup={onboardNewsletterRoundup}
-        setOnboardNewsletterRoundup={setOnboardNewsletterRoundup}
-        onboardNewsletterFrontier={onboardNewsletterFrontier}
-        setOnboardNewsletterFrontier={setOnboardNewsletterFrontier}
-        onboardAgeCheck={onboardAgeCheck}
-        setOnboardAgeCheck={setOnboardAgeCheck}
-        onSubmit={handleOnboardingSubmit}
-        onSignOut={signOut}
-      />
+      {showOnboarding && (
+        <OnboardingModal
+          open={showOnboarding}
+          currentUser={currentUser}
+          onboardName={onboardName}
+          setOnboardName={setOnboardName}
+          onboardUsername={onboardUsername}
+          setOnboardUsername={setOnboardUsername}
+          onboardLinkedIn={onboardLinkedIn}
+          setOnboardLinkedIn={setOnboardLinkedIn}
+          onboardTwitter={onboardTwitter}
+          setOnboardTwitter={setOnboardTwitter}
+          onboardHeadline={onboardHeadline}
+          setOnboardHeadline={setOnboardHeadline}
+          onboardNewsletterLeaderboard={onboardNewsletterLeaderboard}
+          setOnboardNewsletterLeaderboard={setOnboardNewsletterLeaderboard}
+          onboardNewsletterRoundup={onboardNewsletterRoundup}
+          setOnboardNewsletterRoundup={setOnboardNewsletterRoundup}
+          onboardNewsletterFrontier={onboardNewsletterFrontier}
+          setOnboardNewsletterFrontier={setOnboardNewsletterFrontier}
+          onboardAgeCheck={onboardAgeCheck}
+          setOnboardAgeCheck={setOnboardAgeCheck}
+          onSubmit={handleOnboardingSubmit}
+          onSignOut={signOut}
+        />
+      )}
 
-      <BigSearchModal
-        open={isSearchModalOpen}
-        onOpenChange={setIsSearchModalOpen}
-        modalSearchQuery={modalSearchQuery}
-        setModalSearchQuery={setModalSearchQuery}
-        categoryCounts={categoryCounts}
-        modalSearchResults={modalSearchResults}
-      />
+      {isSearchModalOpen && (
+        <BigSearchModal
+          open={isSearchModalOpen}
+          onOpenChange={setIsSearchModalOpen}
+          modalSearchQuery={modalSearchQuery}
+          setModalSearchQuery={setModalSearchQuery}
+          categoryCounts={categoryCounts}
+          modalSearchResults={modalSearchResults}
+        />
+      )}
 
-      <InviteReviewModal
-        product={inviteReviewProduct}
-        onClose={() => setInviteReviewProduct(null)}
-      />
+      {inviteReviewProduct && (
+        <InviteReviewModal
+          product={inviteReviewProduct}
+          onClose={() => setInviteReviewProduct(null)}
+        />
+      )}
     </div>
   );
 }

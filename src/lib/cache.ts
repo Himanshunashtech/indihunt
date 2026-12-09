@@ -1,4 +1,4 @@
-import { getCachedData, setCachedData } from '@/lib/redis';
+import { redis, getCachedData, setCachedData, invalidateCache } from '@/lib/redis';
 
 // In-process single-flight map: prevents cache stampede on cold starts
 // When multiple requests arrive simultaneously for the same cold key,
@@ -32,13 +32,42 @@ export async function cached<T>(
   return p;
 }
 
-// Versioned feed cache — bump version on product writes to invalidate all feed keys at once
+const FEED_VERSION_KEY = 'feed:version';
+const FEED_VERSION_L1_TTL_MS = 5000;
+let localFeedVersion: { value: number; expiresAt: number } | null = null;
+
+// Versioned feed cache — bump version atomically on product writes to invalidate all feed keys at once
 export async function getFeedVersion(): Promise<number> {
-  const v = await getCachedData<number>('feed:version');
-  return v ?? 1;
+  const now = Date.now();
+  if (localFeedVersion && localFeedVersion.expiresAt > now) {
+    return localFeedVersion.value;
+  }
+
+  try {
+    if (redis) {
+      const v = await redis.get<number>(FEED_VERSION_KEY);
+      const resolved = typeof v === 'number' && Number.isFinite(v) ? v : 1;
+      localFeedVersion = { value: resolved, expiresAt: now + FEED_VERSION_L1_TTL_MS };
+      return resolved;
+    }
+  } catch {
+    // Fallback to local version on transient Redis errors
+  }
+
+  return localFeedVersion?.value ?? 1;
 }
 
 export async function bumpFeedVersion(): Promise<void> {
-  const v = await getFeedVersion();
-  await setCachedData('feed:version', v + 1, 86400);
+  localFeedVersion = null;
+  await invalidateCache(FEED_VERSION_KEY);
+
+  try {
+    if (redis) {
+      const next = await redis.incr(FEED_VERSION_KEY);
+      await redis.expire(FEED_VERSION_KEY, 86400);
+      localFeedVersion = { value: next, expiresAt: Date.now() + FEED_VERSION_L1_TTL_MS };
+    }
+  } catch {
+    // Ignore transient Redis errors during invalidation
+  }
 }

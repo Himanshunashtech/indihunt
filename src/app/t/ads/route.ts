@@ -161,7 +161,11 @@ export async function GET(request: NextRequest) {
     }
     adToReturn.destination_url = destination;
 
-    return apiSuccessSecure({ ad: adToReturn }, 200, PUBLIC_CACHE_HEADERS);
+    const headers = (sessionId || seenRaw)
+      ? { 'Cache-Control': 'private, no-store, max-age=0' }
+      : PUBLIC_CACHE_HEADERS;
+
+    return apiSuccessSecure({ ad: adToReturn }, 200, headers);
   } catch (err: any) {
     return apiFailure(err?.message || 'Internal Server Error', 500);
   }

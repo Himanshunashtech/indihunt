@@ -13,38 +13,46 @@ const NO_CACHE_HEADERS = {
   'Vercel-CDN-Cache-Control': 'no-store',
 };
 
+const REVIEW_COLS =
+  'id, product_id, user_id, rating, body, easy_to_use, customizable, reliable, value_for_money, pros, cons, alternatives_vs, views, created_at';
+
 // GET /t/reviews?productId=xxx OR ?userId=xxx
 export async function GET(request: NextRequest) {
   try {
     const { searchParams } = new URL(request.url);
     const productId = searchParams.get('productId') || searchParams.get('product_id');
     const userId = searchParams.get('userId') || searchParams.get('user_id');
+    const page = Math.max(1, parseInt(searchParams.get('page') || '1', 10) || 1);
+    const rawLimit = parseInt(searchParams.get('limit') || '50', 10);
+    const limit = Math.min(Number.isFinite(rawLimit) && rawLimit > 0 ? rawLimit : 50, 100);
+    const from = (page - 1) * limit;
+    const to = from + limit - 1;
 
     if (userId) {
       const supabase = await createServerSupabaseClient();
       const { data, error } = await supabase
         .from('reviews')
-        .select('*, product:products(id,name,tagline,logo_url)')
+        .select(`${REVIEW_COLS}, product:products(id,name,tagline,logo_url)`)
         .eq('user_id', userId)
         .order('created_at', { ascending: false })
-        .limit(100);
+        .range(from, to);
       if (error) return apiFailure(error.message, 500);
       return apiSuccessSecure(data || [], 200, NO_CACHE_HEADERS);
     }
 
     if (!productId) return apiFailure('productId or userId is required', 400);
 
-    const cacheKey = `reviews:product:${productId}`;
+    const cacheKey = page === 1 && limit === 50 ? `reviews:product:${productId}` : `reviews:product:${productId}:p${page}:l${limit}`;
     const cached = await getCachedData<any[]>(cacheKey);
     if (cached) return apiSuccessSecure(cached, 200, PUBLIC_CACHE_HEADERS);
 
     const supabase = await createServerSupabaseClient();
     const { data, error } = await supabase
       .from('reviews')
-      .select('*, user:profiles(id, username, full_name, avatar_url, headline, karma_points, is_maker)')
+      .select(`${REVIEW_COLS}, user:profiles(id, username, full_name, avatar_url, headline, karma_points, is_maker)`)
       .eq('product_id', productId)
       .order('created_at', { ascending: false })
-      .limit(100);
+      .range(from, to);
     if (error) return apiFailure(error.message, 500);
 
     const list = data || [];
@@ -58,12 +66,16 @@ export async function GET(request: NextRequest) {
 // POST /t/reviews
 export async function POST(request: NextRequest) {
   try {
-    const body = await request.json();
-    const { productId, product_id, userId, user_id, rating, body: reviewBody, title, easy_to_use, customizable, reliable, value_for_money, pros, cons, alternatives_vs } = body;
-    const pId = productId || product_id;
-    const uId = userId || user_id;
+    const supabase = await createServerSupabaseClient();
+    const { data: { user }, error: authErr } = await supabase.auth.getUser();
+    if (authErr || !user) return apiFailure('Unauthorized: please sign in to post a review', 401);
 
-    if (!pId || !uId || !rating) return apiFailure('productId, userId, and rating are required', 400);
+    const body = await request.json();
+    const { productId, product_id, rating, body: reviewBody, easy_to_use, customizable, reliable, value_for_money, pros, cons, alternatives_vs } = body;
+    const pId = productId || product_id;
+    const uId = user.id;
+
+    if (!pId || !rating) return apiFailure('productId and rating are required', 400);
 
     if (reviewBody) {
       const violation = checkContentViolation(reviewBody);
@@ -72,7 +84,6 @@ export async function POST(request: NextRequest) {
       }
     }
 
-    const supabase = await createServerSupabaseClient();
     let dbClient: any = supabase;
     if (process.env.SUPABASE_SERVICE_ROLE_KEY) {
       try {
@@ -98,7 +109,7 @@ export async function POST(request: NextRequest) {
         cons: cons || [],
         alternatives_vs: alternatives_vs || null,
       })
-      .select('*, user:profiles(id, username, full_name, avatar_url, headline, karma_points, is_maker)')
+      .select(`${REVIEW_COLS}, user:profiles(id, username, full_name, avatar_url, headline, karma_points, is_maker)`)
       .single();
 
     if (error) return apiFailure(error.message, 500);
@@ -121,8 +132,14 @@ export async function PATCH(request: NextRequest) {
     if (!id) return apiFailure('id is required', 400);
 
     const supabase = await createServerSupabaseClient();
-    const { data: current } = await supabase.from('reviews').select('views').eq('id', id).single();
-    const nextViews = (current?.views || 0) + 1;
+    const { data: rpcViews, error: rpcErr } = await supabase.rpc('increment_review_views', { review_id: id });
+    if (!rpcErr && typeof rpcViews === 'number') {
+      return apiSuccessSecure({ views: rpcViews });
+    }
+
+    const { data: current } = await supabase.from('reviews').select('views').eq('id', id).maybeSingle();
+    if (!current) return apiFailure('Review not found', 404);
+    const nextViews = (current.views || 0) + 1;
     await supabase.from('reviews').update({ views: nextViews }).eq('id', id);
 
     return apiSuccessSecure({ views: nextViews });
@@ -134,12 +151,19 @@ export async function PATCH(request: NextRequest) {
 // DELETE /t/reviews?id=xxx
 export async function DELETE(request: NextRequest) {
   try {
+    const supabase = await createServerSupabaseClient();
+    const { data: { user }, error: authErr } = await supabase.auth.getUser();
+    if (authErr || !user) return apiFailure('Unauthorized', 401);
+
     const id = new URL(request.url).searchParams.get('id');
     if (!id) return apiFailure('id is required', 400);
 
-    const supabase = await createServerSupabaseClient();
+    const { data: existing } = await supabase.from('reviews').select('user_id, product_id').eq('id', id).maybeSingle();
+    if (!existing) return apiFailure('Review not found', 404);
+    if (existing.user_id !== user.id) return apiFailure('Forbidden', 403);
+
     const { data: deleted, error } = await supabase
-      .from('reviews').delete().eq('id', id).select('product_id').maybeSingle();
+      .from('reviews').delete().eq('id', id).eq('user_id', user.id).select('product_id').maybeSingle();
     if (error) return apiFailure(error.message, 500);
 
     if (deleted?.product_id) await invalidateCache(`reviews:product:${deleted.product_id}`);

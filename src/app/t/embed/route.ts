@@ -1,7 +1,8 @@
 import { NextResponse } from "next/server";
 import fs from "fs";
 import path from "path";
-import { supabase, getProductById, getProducts, getProductSlug, getReviews, Review } from "@/lib/supabase";
+import { getCachedData, setCachedData } from "@/lib/redis";
+import { supabase, getProductById, getProductSlug, getReviews, Review } from "@/lib/supabase";
 
 export const dynamic = 'force-dynamic';
 
@@ -45,88 +46,89 @@ export async function GET(request: Request) {
 
   if (id) {
     try {
-      const allProducts = await getProducts();
-      let product = null;
+      const embedCacheKey = `embed_badge:${id.toLowerCase().trim()}`;
+      const cachedEmbed = await getCachedData<any>(embedCacheKey);
+      if (cachedEmbed) {
+        upvotesCount = cachedEmbed.upvotesCount;
+        reviewsCount = cachedEmbed.reviewsCount;
+        averageRating = cachedEmbed.averageRating;
+        productName = cachedEmbed.productName;
+        productTagline = cachedEmbed.productTagline;
+        computedDayRank = cachedEmbed.computedDayRank;
+        computedWeekRank = cachedEmbed.computedWeekRank;
+        computedMonthRank = cachedEmbed.computedMonthRank;
+        productReviews = cachedEmbed.productReviews || [];
+      } else {
+        const isUuid = /^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/i.test(id);
+        let product: any = null;
 
-      if (allProducts && allProducts.length > 0) {
-        product = allProducts.find(
-          (p) =>
-            p.id === id ||
-            getProductSlug(p.name) === getProductSlug(id) ||
-            p.name.toLowerCase().trim() === id.toLowerCase().trim()
-        ) || null;
-      }
-
-      if (!product) {
-        product = await getProductById(id);
-      }
-
-      if (product) {
-        upvotesCount = product.upvotes_count || 0;
-        productName = product.name || "Product";
-        productTagline = product.tagline || "Discover the best Indian tech products";
-
-        // Query live exact count from upvotes table if available
-        try {
-          if (supabase) {
-            const { count } = await supabase
-              .from('upvotes')
-              .select('*', { count: 'exact', head: true })
-              .eq('product_id', product.id);
-            if (typeof count === 'number' && count > 0) {
-              upvotesCount = count;
-            }
-          }
-        } catch {
-          // fallback to product.upvotes_count
+        if (supabase) {
+          const decoded = decodeURIComponent(id).toLowerCase().trim();
+          const { data } = isUuid
+            ? await supabase.from('products').select('id, name, tagline, upvotes_count, scheduled_for, created_at').eq('id', id).eq('is_deleted', false).maybeSingle()
+            : await supabase.from('products').select('id, name, tagline, upvotes_count, scheduled_for, created_at').eq('slug', decoded).eq('is_deleted', false).maybeSingle();
+          product = data || null;
         }
 
-        // Query reviews and calculate average rating
-        try {
-          const revs = await getReviews(product.id);
+        if (!product) {
+          product = await getProductById(id);
+        }
+
+        if (product) {
+          upvotesCount = product.upvotes_count || 0;
+          productName = product.name || "Product";
+          productTagline = product.tagline || "Discover the best Indian tech products";
+
+          const prodLaunchDate = product.scheduled_for ? new Date(product.scheduled_for) : new Date(product.created_at);
+          const dayStart = new Date(prodLaunchDate);
+          dayStart.setUTCHours(0, 0, 0, 0);
+          const dayEnd = new Date(prodLaunchDate);
+          dayEnd.setUTCHours(23, 59, 59, 999);
+          const weekStart = new Date(prodLaunchDate.getTime() - 7 * 24 * 60 * 60 * 1000);
+          const weekEnd = new Date(prodLaunchDate.getTime() + 7 * 24 * 60 * 60 * 1000);
+          const monthStart = new Date(Date.UTC(prodLaunchDate.getUTCFullYear(), prodLaunchDate.getUTCMonth(), 1));
+          const monthEnd = new Date(Date.UTC(prodLaunchDate.getUTCFullYear(), prodLaunchDate.getUTCMonth() + 1, 0, 23, 59, 59, 999));
+
+          const [upvoteRes, revs, dayRankRes, weekRankRes, monthRankRes] = await Promise.all([
+            supabase
+              ? supabase.from('upvotes').select('id', { count: 'exact', head: true }).eq('product_id', product.id)
+              : Promise.resolve({ count: null }),
+            getReviews(product.id).catch(() => []),
+            supabase
+              ? supabase.from('products').select('id', { count: 'exact', head: true }).eq('is_deleted', false).gt('upvotes_count', upvotesCount).gte('created_at', dayStart.toISOString()).lte('created_at', dayEnd.toISOString())
+              : Promise.resolve({ count: null }),
+            supabase
+              ? supabase.from('products').select('id', { count: 'exact', head: true }).eq('is_deleted', false).gt('upvotes_count', upvotesCount).gte('created_at', weekStart.toISOString()).lte('created_at', weekEnd.toISOString())
+              : Promise.resolve({ count: null }),
+            supabase
+              ? supabase.from('products').select('id', { count: 'exact', head: true }).eq('is_deleted', false).gt('upvotes_count', upvotesCount).gte('created_at', monthStart.toISOString()).lte('created_at', monthEnd.toISOString())
+              : Promise.resolve({ count: null }),
+          ]);
+
+          if (typeof upvoteRes?.count === 'number' && upvoteRes.count > 0) {
+            upvotesCount = upvoteRes.count;
+          }
           if (revs && revs.length > 0) {
             productReviews = revs;
             reviewsCount = revs.length;
             const sum = revs.reduce((acc, r) => acc + (r.rating || 5), 0);
             averageRating = Math.round((sum / revs.length) * 10) / 10;
           }
-        } catch {
-          // fallback to default rating
-        }
+          computedDayRank = (dayRankRes?.count || 0) + 1;
+          computedWeekRank = (weekRankRes?.count || 0) + 1;
+          computedMonthRank = (monthRankRes?.count || 0) + 1;
 
-        const prodLaunchDate = product.scheduled_for ? new Date(product.scheduled_for) : new Date(product.created_at);
-        const productDateStr = prodLaunchDate.toDateString();
-
-        if (allProducts && allProducts.length > 0) {
-          // 1. Calculate Real Day Rank
-          const sameDayProducts = allProducts.filter((p) => {
-            const pLaunchDate = p.scheduled_for ? new Date(p.scheduled_for) : new Date(p.created_at);
-            return pLaunchDate.toDateString() === productDateStr;
-          });
-          sameDayProducts.sort((a, b) => (b.upvotes_count || 0) - (a.upvotes_count || 0));
-          const dayRankIndex = sameDayProducts.findIndex((p) => p.id === product?.id);
-          computedDayRank = dayRankIndex !== -1 ? dayRankIndex + 1 : 1;
-
-          // 2. Calculate Real Week Rank (same 7-day window)
-          const oneWeekMs = 7 * 24 * 60 * 60 * 1000;
-          const sameWeekProducts = allProducts.filter((p) => {
-            const pLaunchDate = p.scheduled_for ? new Date(p.scheduled_for) : new Date(p.created_at);
-            return Math.abs(pLaunchDate.getTime() - prodLaunchDate.getTime()) <= oneWeekMs;
-          });
-          sameWeekProducts.sort((a, b) => (b.upvotes_count || 0) - (a.upvotes_count || 0));
-          const weekRankIndex = sameWeekProducts.findIndex((p) => p.id === product?.id);
-          computedWeekRank = weekRankIndex !== -1 ? weekRankIndex + 1 : 1;
-
-          // 3. Calculate Real Month Rank (same month & year)
-          const prodMonth = prodLaunchDate.getMonth();
-          const prodYear = prodLaunchDate.getFullYear();
-          const sameMonthProducts = allProducts.filter((p) => {
-            const pLaunchDate = p.scheduled_for ? new Date(p.scheduled_for) : new Date(p.created_at);
-            return pLaunchDate.getMonth() === prodMonth && pLaunchDate.getFullYear() === prodYear;
-          });
-          sameMonthProducts.sort((a, b) => (b.upvotes_count || 0) - (a.upvotes_count || 0));
-          const monthRankIndex = sameMonthProducts.findIndex((p) => p.id === product?.id);
-          computedMonthRank = monthRankIndex !== -1 ? monthRankIndex + 1 : 1;
+          await setCachedData(embedCacheKey, {
+            upvotesCount,
+            reviewsCount,
+            averageRating,
+            productName,
+            productTagline,
+            computedDayRank,
+            computedWeekRank,
+            computedMonthRank,
+            productReviews: productReviews.slice(0, 5),
+          }, 300);
         }
       }
     } catch (e) {

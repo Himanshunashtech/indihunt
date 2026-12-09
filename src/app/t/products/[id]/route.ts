@@ -9,7 +9,7 @@ export const dynamic = 'force-dynamic';
 
 const UUID_RE = /^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/i;
 const DETAIL_COLUMNS =
-  '*, maker:profiles!maker_id(id, username, full_name, avatar_url, bio, headline, website, twitter_url, karma_points, streak_count, is_maker)';
+  'id, name, slug, previous_slugs, tagline, description, website_url, logo_url, screenshots, twitter_url, facebook_url, instagram_url, linkedin_url, medium_url, github_url, video_url, demo_url, additional_urls, show_pre_launch, worked_on_launch, funding_type, status, scheduled_for, pricing_type, promo_offer, promo_code, promo_expiry, country, is_open_source, is_student_project, school, tags, shoutout_names, shoutout_notes, shoutout_logos, upvotes_count, comments_count, quality_score, engagement_score, featured, is_deleted, maker_id, makers, created_at, updated_at, maker:profiles!maker_id(id, username, full_name, avatar_url, bio, headline, website, twitter_url, karma_points, streak_count, is_maker)';
 
 const ALLOWED = [
   'name', 'tagline', 'description', 'website_url', 'logo_url', 'screenshots',
@@ -35,8 +35,24 @@ async function fetchProductByKey(key: string) {
   }
 
   const decodedKey = decodeURIComponent(key).toLowerCase().trim();
+  const safeSlugKey = decodedKey.replace(/[%,()*\\]/g, '');
   const normalizedKey = decodedKey.replace(/[^a-z0-9]/g, '');
   const cleanSearch = decodedKey.replace(/[-_.]+/g, ' ').trim();
+
+  // Stage 0: Direct indexed lookup on slug or previous_slugs
+  if (safeSlugKey) {
+    const { data: slugMatch } = await supabase
+      .from('products')
+      .select(DETAIL_COLUMNS)
+      .eq('is_deleted', false)
+      .or(`slug.eq.${safeSlugKey},previous_slugs.cs.{${safeSlugKey}}`)
+      .limit(1)
+      .maybeSingle();
+
+    if (slugMatch) {
+      return slugMatch;
+    }
+  }
 
   let candidates: any[] = [];
 
@@ -144,12 +160,33 @@ export async function PATCH(
   return handleUpdate(request, params);
 }
 
+async function verifyProductOwnership(supabase: any, productId: string, userId: string) {
+  const [{ data: existing }, { data: caller }] = await Promise.all([
+    supabase.from('products').select('id, maker_id').eq('id', productId).maybeSingle(),
+    supabase.from('profiles').select('role').eq('id', userId).maybeSingle(),
+  ]);
+  if (!existing) return { error: apiFailure('Product not found', 404) };
+  if (existing.maker_id !== userId && caller?.role !== 'admin') {
+    return { error: apiFailure('Forbidden', 403) };
+  }
+  return { error: null };
+}
+
 async function handleUpdate(
   request: NextRequest,
   params: Promise<{ id: string }>
 ) {
   try {
     const { id } = await params;
+    const supabase = await createServerSupabaseClient();
+    const { data: { user }, error: authErr } = await supabase.auth.getUser();
+    if (authErr || !user) {
+      return apiFailure('Unauthorized', 401);
+    }
+
+    const { error: ownerErr } = await verifyProductOwnership(supabase, id, user.id);
+    if (ownerErr) return ownerErr;
+
     const body = await request.json().catch(() => ({}));
 
     if (body.name) {
@@ -167,7 +204,6 @@ async function handleUpdate(
 
     const patch = Object.fromEntries(Object.entries(body).filter(([k]) => ALLOWED.includes(k)));
 
-    const supabase = await createServerSupabaseClient();
     const { data: updated, error } = await supabase
       .from('products')
       .update(patch)
@@ -207,6 +243,14 @@ export async function DELETE(
     }
 
     const supabase = await createServerSupabaseClient();
+    const { data: { user }, error: authErr } = await supabase.auth.getUser();
+    if (authErr || !user) {
+      return apiFailure('Unauthorized', 401);
+    }
+
+    const { error: ownerErr } = await verifyProductOwnership(supabase, id, user.id);
+    if (ownerErr) return ownerErr;
+
     const { error } = await supabase.from('products').delete().eq('id', id);
 
     if (error) {

@@ -26,11 +26,26 @@ export async function GET(request: NextRequest) {
 
 export async function PUT(request: NextRequest) {
   try {
+    const supabase = await createServerSupabaseClient();
+    const { data: { user }, error: authErr } = await supabase.auth.getUser();
+    if (authErr || !user) {
+      return apiFailure('Unauthorized', 401);
+    }
+
+    const { data: profile } = await supabase
+      .from('profiles')
+      .select('role')
+      .eq('id', user.id)
+      .maybeSingle();
+
+    if (profile?.role !== 'admin') {
+      return apiFailure('Forbidden - Admin access required', 403);
+    }
+
     const body = await request.json();
     const { key, value } = body;
     if (!key) return apiFailure('Missing setting key', 400);
 
-    const supabase = await createServerSupabaseClient();
     const { error } = await supabase
       .from('platform_settings')
       .upsert(

@@ -54,7 +54,7 @@ import {
   Review,
   INDIE_PAGE_THEMES
 } from "@/lib/supabase";
-import { useAppDispatch, setProfile as setReduxProfile } from "@/lib/store";
+import { useAppDispatch, useAppSelector, setProfile as setReduxProfile } from "@/lib/store";
 
 function BlueToggleSwitch({
   checked,
@@ -88,7 +88,8 @@ function BlueToggleSwitch({
 export default function ProfileSettingsPage() {
   const router = useRouter();
   const dispatch = useAppDispatch();
-  const [user, setUser] = useState<any>(null);
+  const user = useAppSelector((state) => state.auth.user);
+  const authLoading = useAppSelector((state) => state.auth.loading);
   const [profile, setProfile] = useState<Profile | null>(null);
   const [followersList, setFollowersList] = useState<Profile[]>([]);
   const [followingList, setFollowingList] = useState<Profile[]>([]);
@@ -146,18 +147,14 @@ export default function ProfileSettingsPage() {
   };
 
   useEffect(() => {
-    if (!supabase) return;
-
-    supabase.auth.getSession().then(({ data: { session } }) => {
-      if (!session) {
-        router.push("/");
-      } else {
-        setUser(session.user);
-        fetchProfile(session.user.id);
-        getUserNotificationSettings(session.user.id).then(setNotifSettings);
-      }
-    });
-  }, [router]);
+    if (authLoading) return;
+    if (!user) {
+      router.push("/");
+    } else {
+      fetchProfile(user.id);
+      getUserNotificationSettings(user.id).then(setNotifSettings);
+    }
+  }, [authLoading, user, router]);
 
   const handleToggleSetting = async (key: keyof UserNotificationSettings, value: boolean) => {
     if (!user?.id) return;

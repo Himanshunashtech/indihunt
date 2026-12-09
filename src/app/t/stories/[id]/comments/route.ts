@@ -1,7 +1,8 @@
 import { NextRequest } from 'next/server';
 import { createServerSupabaseClient } from '@/lib/supabase/server';
 import { createAdminSupabaseClient } from '@/lib/supabase/admin';
-import { apiSuccessSecure, apiFailure } from '@/lib/api/response';
+import { apiSuccessSecure, apiFailure, PUBLIC_CACHE_HEADERS } from '@/lib/api/response';
+import { invalidateCachePattern } from '@/lib/redis';
 import { checkContentViolation } from '@/lib/supabase';
 
 export const dynamic = 'force-dynamic';
@@ -27,7 +28,8 @@ export async function GET(
       .from('story_comments')
       .select('*, user:profiles(id, username, full_name, avatar_url, headline, karma_points, is_maker)')
       .eq('story_id', id)
-      .order('created_at', { ascending: true });
+      .order('created_at', { ascending: true })
+      .limit(200);
 
     if (res.data && res.data.length > 0) {
       comments = res.data;
@@ -37,7 +39,8 @@ export async function GET(
         .from('story_comments')
         .select('*')
         .eq('story_id', id)
-        .order('created_at', { ascending: true });
+        .order('created_at', { ascending: true })
+        .limit(200);
 
       if (fallback.data && fallback.data.length > 0) {
         comments = fallback.data;
@@ -59,7 +62,7 @@ export async function GET(
       }
     }
 
-    return apiSuccessSecure(comments);
+    return apiSuccessSecure(comments, 200, PUBLIC_CACHE_HEADERS);
   } catch (error: any) {
     return apiFailure(error?.message || 'Failed to fetch story comments', 500);
   }
@@ -71,11 +74,18 @@ export async function POST(
 ) {
   try {
     const { id } = await params;
-    const body = await request.json();
-    const { userId, body: commentBody, parentId } = body;
+    const userClient = await createServerSupabaseClient();
+    const { data: { user }, error: authErr } = await userClient.auth.getUser();
+    if (authErr || !user) {
+      return apiFailure('Unauthorized: please sign in to comment', 401);
+    }
 
-    if (!userId || !commentBody) {
-      return apiFailure('Missing userId or comment body', 400);
+    const body = await request.json();
+    const { body: commentBody, parentId } = body;
+    const userId = user.id;
+
+    if (!commentBody) {
+      return apiFailure('Missing comment body', 400);
     }
 
     const violation = checkContentViolation(commentBody);
@@ -120,7 +130,8 @@ export async function POST(
       }
     };
 
-    return apiSuccessSecure(result);
+    await invalidateCachePattern('stories_');
+    return apiSuccessSecure(result, 201);
   } catch (error: any) {
     return apiFailure(error?.message || 'Failed to post story comment', 500);
   }

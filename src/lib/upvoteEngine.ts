@@ -10,10 +10,19 @@ export interface FastUpvoteResult {
   tier: "redis_l1" | "database_fallback";
 }
 
-// In-Memory L1 Fallback for voter sets and dirty deltas
+// In-Memory L1 Fallback for voter sets and dirty deltas (bounded to prevent isolate memory leaks)
+const MAX_MEMORY_VOTE_ENTRIES = 500;
 const memoryVoterSets = new Map<string, Set<string>>();
 const memoryVoteDeltas = new Map<string, number>();
 const memoryDirtyProducts = new Set<string>();
+
+function enforceMapCap<K, V>(map: Map<K, V>, maxEntries = MAX_MEMORY_VOTE_ENTRIES): void {
+  while (map.size >= maxEntries) {
+    const oldestKey = map.keys().next().value;
+    if (oldestKey === undefined) break;
+    map.delete(oldestKey);
+  }
+}
 
 /**
  * High-Velocity In-Memory / Redis Upvote Toggler (< 2ms response time).
@@ -75,7 +84,11 @@ export async function fastToggleUpvote(
   // In-Memory fallback if Redis is not connected
   let voterSet = memoryVoterSets.get(productId);
   if (!voterSet) {
+    enforceMapCap(memoryVoterSets);
     voterSet = new Set<string>();
+    memoryVoterSets.set(productId, voterSet);
+  } else {
+    memoryVoterSets.delete(productId);
     memoryVoterSets.set(productId, voterSet);
   }
 
@@ -83,11 +96,13 @@ export async function fastToggleUpvote(
     voterSet.delete(userId);
     hasUpvoted = false;
     upvotesCount = Math.max(0, initialCount - 1);
+    if (!memoryVoteDeltas.has(productId)) enforceMapCap(memoryVoteDeltas);
     memoryVoteDeltas.set(productId, (memoryVoteDeltas.get(productId) || 0) - 1);
   } else {
     voterSet.add(userId);
     hasUpvoted = true;
     upvotesCount = initialCount + 1;
+    if (!memoryVoteDeltas.has(productId)) enforceMapCap(memoryVoteDeltas);
     memoryVoteDeltas.set(productId, (memoryVoteDeltas.get(productId) || 0) + 1);
   }
 
@@ -154,6 +169,8 @@ export async function flushDirtyUpvotes(): Promise<{ flushedCount: number; error
           .from("products")
           .update({ upvotes_count: count })
           .eq("id", prodId);
+        memoryVoteDeltas.delete(prodId);
+        memoryVoterSets.delete(prodId);
         flushedCount++;
       }
     } catch (e) {

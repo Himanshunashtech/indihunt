@@ -11,9 +11,18 @@ export const dynamic = 'force-dynamic';
 // Replaces 3 separate API calls on every page load with a single parallel DB fetch
 export async function GET(request: NextRequest) {
   try {
+    const supabase = await createServerSupabaseClient();
+    const { data: { user }, error: authErr } = await supabase.auth.getUser();
+    if (authErr || !user) {
+      return apiFailure('Unauthorized', 401);
+    }
+
     const { searchParams } = new URL(request.url);
-    const userId = searchParams.get('userId') || searchParams.get('user_id');
-    if (!userId) return apiFailure('userId required', 400);
+    const requestedUserId = searchParams.get('userId') || searchParams.get('user_id');
+    if (requestedUserId && requestedUserId !== user.id) {
+      return apiFailure('Forbidden', 403);
+    }
+    const userId = user.id;
 
     if (!isValidUUID(userId)) {
       const mock = MOCK_PROFILES[userId] || null;
@@ -28,11 +37,11 @@ export async function GET(request: NextRequest) {
     const cached = await getCachedData<{ profile: any; upvoteIds: string[]; notifCount: number }>(cacheKey);
     if (cached) return apiSuccessSecure(cached);
 
-    const supabase = await createServerSupabaseClient();
+    const PROFILE_COLS = 'id, username, full_name, avatar_url, headline, bio, location, website, github_url, twitter_url, linkedin_url, is_maker, is_verified, karma_points, streak_count, followers_count, following_count, created_at, indie_page_enabled, indie_page_theme, onboarding_completed, role';
 
     // Run all 3 queries in parallel — 1 connection burst instead of 3 sequential roundtrips
     const [profileRes, upvotesRes, notifRes] = await Promise.all([
-      supabase.from('profiles').select('*').eq('id', userId).maybeSingle(),
+      supabase.from('profiles').select(PROFILE_COLS).eq('id', userId).maybeSingle(),
       supabase.from('upvotes').select('product_id').eq('user_id', userId).limit(2000),
       supabase
         .from('notifications')

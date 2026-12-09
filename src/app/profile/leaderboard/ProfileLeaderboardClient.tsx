@@ -5,7 +5,8 @@ import Link from "next/link";
 import Image from "next/image";
 import Navbar from "@/components/Navbar";
 import { ArrowLeft } from "lucide-react";
-import { supabase, Profile, getUserProfile, getKarmaLeaderboard, toggleFollowUser, isFollowingUser } from "@/lib/supabase";
+import { Profile, getUserProfile, getKarmaLeaderboard, toggleFollowUser, isFollowingUser } from "@/lib/supabase";
+import { useAppSelector } from "@/lib/store";
 import { UserHoverCard } from "@/components/UserHoverCard";
 
 const ITEMS_PER_PAGE = 20;
@@ -17,8 +18,9 @@ interface ProfileLeaderboardClientProps {
 export default function ProfileLeaderboardClient({
   initialLeaders = [],
 }: ProfileLeaderboardClientProps = {}) {
+  const user = useAppSelector((state) => state.auth.user);
+  const authLoading = useAppSelector((state) => state.auth.loading);
   const [profile, setProfile] = useState<Profile | null>(null);
-  const [user, setUser] = useState<any>(null);
   const [leaders, setLeaders] = useState<Profile[]>(initialLeaders);
   const [loading, setLoading] = useState(initialLeaders.length === 0);
   const [followingMap, setFollowingMap] = useState<Record<string, boolean>>({});
@@ -34,38 +36,45 @@ export default function ProfileLeaderboardClient({
   ];
 
   useEffect(() => {
-    if (!supabase) return;
-    supabase.auth.getSession().then(async ({ data: { session } }) => {
-      if (session) {
-        setUser(session.user);
-        const prof = await getUserProfile(session.user.id);
-        if (prof) setProfile(prof);
+    if (authLoading) return;
+    let isMounted = true;
+
+    async function loadLeaderboard() {
+      if (user) {
+        const prof = await getUserProfile(user.id);
+        if (isMounted && prof) setProfile(prof);
       }
 
       // Load leaderboard if not already passed via SSR
       let currentLeaders = initialLeaders;
       if (!currentLeaders || currentLeaders.length === 0) {
         const data = await getKarmaLeaderboard(100);
+        if (!isMounted) return;
         setLeaders(data);
         currentLeaders = data;
       }
 
       // Load following state for each leader
-      if (session && currentLeaders.length > 0) {
+      if (user && currentLeaders.length > 0) {
         const map: Record<string, boolean> = {};
         await Promise.all(
           currentLeaders.map(async (leader) => {
-            if (leader.id !== session.user.id) {
-              map[leader.id] = await isFollowingUser(session.user.id, leader.id);
+            if (leader.id !== user.id) {
+              map[leader.id] = await isFollowingUser(user.id, leader.id);
             }
           })
         );
-        setFollowingMap(map);
+        if (isMounted) setFollowingMap(map);
       }
 
-      setLoading(false);
-    });
-  }, [initialLeaders]);
+      if (isMounted) setLoading(false);
+    }
+
+    loadLeaderboard();
+    return () => {
+      isMounted = false;
+    };
+  }, [initialLeaders, user, authLoading]);
 
   const handleTabChange = (tabId: string) => {
     setActiveTab(tabId);

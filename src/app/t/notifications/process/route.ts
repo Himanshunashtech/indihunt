@@ -1,15 +1,47 @@
+import { Receiver } from "@upstash/qstash";
 import { apiSuccessSecure, apiFailure } from "@/lib/api/response";
 import { addNotification, getUserNotificationSettings } from "@/lib/supabase";
 import { sendPushNotification } from "@/lib/onesignal";
 
 export const dynamic = 'force-dynamic';
 
+async function verifyWorkerAuth(req: Request, rawBody: string): Promise<boolean> {
+  const cronSecret = process.env.CRON_SECRET;
+  const authHeader = req.headers.get("authorization") || "";
+  if (cronSecret && authHeader === `Bearer ${cronSecret}`) {
+    return true;
+  }
+
+  const signature = req.headers.get("upstash-signature");
+  const currentKey = process.env.QSTASH_CURRENT_SIGNING_KEY;
+  const nextKey = process.env.QSTASH_NEXT_SIGNING_KEY;
+  if (signature && currentKey) {
+    try {
+      const receiver = new Receiver({
+        currentSigningKey: currentKey,
+        nextSigningKey: nextKey || currentKey,
+      });
+      return await receiver.verify({ signature, body: rawBody });
+    } catch {
+      return false;
+    }
+  }
+
+  return false;
+}
+
 /**
  * Background worker endpoint handling QStash background jobs & Redis caching for notification processing.
  */
 export async function POST(req: Request) {
   try {
-    const body = await req.json();
+    const rawBody = await req.text();
+    const isAuthorized = await verifyWorkerAuth(req, rawBody);
+    if (!isAuthorized) {
+      return apiFailure("Unauthorized", 401);
+    }
+
+    const body = JSON.parse(rawBody || "{}");
     const { userId, type, actorId: _actorId, entityType: _entityType, entityId: _entityId, data, title, message, url } = body;
 
     if (!userId || !type) {

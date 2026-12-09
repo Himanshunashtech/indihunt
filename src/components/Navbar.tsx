@@ -165,6 +165,17 @@ export default function Navbar({
   const launchTimerRef = useRef<NodeJS.Timeout | null>(null);
   const profileTimerRef = useRef<NodeJS.Timeout | null>(null);
 
+  useEffect(() => {
+    return () => {
+      if (launchesTimerRef.current) clearTimeout(launchesTimerRef.current);
+      if (newsTimerRef.current) clearTimeout(newsTimerRef.current);
+      if (discussionsTimerRef.current) clearTimeout(discussionsTimerRef.current);
+      if (categoriesTimerRef.current) clearTimeout(categoriesTimerRef.current);
+      if (launchTimerRef.current) clearTimeout(launchTimerRef.current);
+      if (profileTimerRef.current) clearTimeout(profileTimerRef.current);
+    };
+  }, []);
+
   const handleLaunchesEnter = () => {
     if (launchesTimerRef.current) clearTimeout(launchesTimerRef.current);
     setLaunchesOpen(true);

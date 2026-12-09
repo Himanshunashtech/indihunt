@@ -47,11 +47,19 @@ async function resolveCommentProductId(key: string, supabase: any): Promise<stri
   return null;
 }
 
+const COMMENT_COLS =
+  'id, product_id, thread_id, user_id, body, parent_id, upvotes_count, created_at, updated_at, user:profiles(id, username, full_name, avatar_url, headline, karma_points, is_maker)';
+
 export async function GET(request: NextRequest) {
   try {
     const { searchParams } = new URL(request.url);
     const productId = searchParams.get('productId') || searchParams.get('product_id');
     const threadId = searchParams.get('threadId') || searchParams.get('thread_id');
+    const pageParam = parseInt(searchParams.get('page') || '0', 10);
+    const rawLimit = parseInt(searchParams.get('limit') || '200', 10);
+    const limit = Math.min(Number.isFinite(rawLimit) && rawLimit > 0 ? rawLimit : 200, 200);
+    const isPaginated = pageParam > 0;
+    const page = isPaginated ? Math.max(1, pageParam) : 1;
 
     if (!productId && !threadId) {
       return apiFailure('productId or threadId is required', 400);
@@ -64,13 +72,14 @@ export async function GET(request: NextRequest) {
       targetProductId = await resolveCommentProductId(productId, supabase) || productId;
     }
 
-    const cacheKey = targetProductId ? `comments:product:${targetProductId}` : `comments:thread:${threadId}`;
+    const baseKey = targetProductId ? `comments:product:${targetProductId}` : `comments:thread:${threadId}`;
+    const cacheKey = isPaginated ? `${baseKey}:p${page}:l${limit}` : baseKey;
     const cached = await getCachedData<any[]>(cacheKey);
     if (cached) {
       return apiSuccessSecure(cached, 200, PUBLIC_CACHE_HEADERS);
     }
 
-    let query = supabase.from('comments').select('*, user:profiles(id, username, full_name, avatar_url, headline, karma_points, is_maker)');
+    let query = supabase.from('comments').select(COMMENT_COLS);
 
     if (targetProductId) {
       query = query.eq('product_id', targetProductId);
@@ -78,7 +87,15 @@ export async function GET(request: NextRequest) {
       query = query.eq('thread_id', threadId);
     }
 
-    const { data: comments, error } = await query.order('created_at', { ascending: true });
+    query = query.order('created_at', { ascending: true });
+    if (isPaginated) {
+      const from = (page - 1) * limit;
+      query = query.range(from, from + limit - 1);
+    } else {
+      query = query.limit(limit);
+    }
+
+    const { data: comments, error } = await query;
     if (error) {
       return apiFailure(error.message, 500);
     }
@@ -97,16 +114,22 @@ export async function GET(request: NextRequest) {
 
 export async function POST(request: NextRequest) {
   try {
+    const supabase = await createServerSupabaseClient();
+    const { data: { user }, error: authErr } = await supabase.auth.getUser();
+    if (authErr || !user) {
+      return apiFailure('Unauthorized: please sign in to comment', 401);
+    }
+
     const body = await request.json();
-    const { productId, product_id, userId, user_id, body: commentBody, parentId, parent_id, threadId, thread_id } = body;
+    const { productId, product_id, body: commentBody, parentId, parent_id, threadId, thread_id } = body;
 
     let pId = productId || product_id;
     const tId = threadId || thread_id;
-    const uId = userId || user_id;
+    const uId = user.id;
     const parId = parentId || parent_id;
 
-    if (!uId || !commentBody) {
-      return apiFailure('userId and body are required', 400);
+    if (!commentBody) {
+      return apiFailure('body is required', 400);
     }
 
     // Content Moderation check
@@ -114,8 +137,6 @@ export async function POST(request: NextRequest) {
     if (violation.hasViolation) {
       return apiFailure(violation.message || 'Content violation detected', 400);
     }
-
-    const supabase = await createServerSupabaseClient();
 
     // Use admin client if configured to avoid RLS blockages on server mutations
     let dbClient: any = supabase;
@@ -141,7 +162,7 @@ export async function POST(request: NextRequest) {
         body: commentBody,
         parent_id: parId || null,
       })
-      .select('*, user:profiles(id, username, full_name, avatar_url, headline, karma_points, is_maker)')
+      .select(COMMENT_COLS)
       .single();
 
     if (error) {

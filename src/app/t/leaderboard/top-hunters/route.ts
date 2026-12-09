@@ -10,13 +10,14 @@ export const dynamic = 'force-dynamic';
 export async function GET(request: NextRequest) {
   try {
     const { searchParams } = new URL(request.url);
-    const limit = parseInt(searchParams.get('limit') || '300', 10);
+    const rawLimit = parseInt(searchParams.get('limit') || '300', 10);
+    const limit = Math.min(Number.isFinite(rawLimit) && rawLimit > 0 ? rawLimit : 300, 300);
     const timeRange = searchParams.get('timeRange') || 'all';
 
     const cacheKey = `redis_leaderboard_hunters_${timeRange}_${limit}_v3`;
     const cached = await getCachedData<Hunter[]>(cacheKey);
     if (cached && Array.isArray(cached) && cached.length > 0) {
-      return apiSuccessSecure(cached);
+      return apiSuccessSecure(cached, 200, SEMI_PUBLIC_CACHE_HEADERS);
     }
 
     const now = Date.now();
@@ -46,7 +47,17 @@ export async function GET(request: NextRequest) {
         prodQuery = prodQuery.gte('created_at', new Date(now - timeLimitMs).toISOString());
       }
 
-      const { data: dbProducts, error: prodErr } = await prodQuery;
+      const [
+        { data: dbProducts, error: prodErr },
+        { data: dbProfiles, error: profErr },
+      ] = await Promise.all([
+        prodQuery,
+        supabase
+          .from('profiles')
+          .select('id, username, full_name, avatar_url, bio, headline, karma_points, is_verified, created_at')
+          .order('karma_points', { ascending: false })
+          .limit(300),
+      ]);
 
       if (!prodErr && dbProducts && dbProducts.length > 0) {
         dbProducts.forEach((p: any) => {
@@ -86,12 +97,7 @@ export async function GET(request: NextRequest) {
         });
       }
 
-      // 2. Fetch top profiles from profiles table to include all active registered members
-      const { data: dbProfiles, error: profErr } = await supabase
-        .from('profiles')
-        .select('id, username, full_name, avatar_url, bio, headline, karma_points, is_verified, created_at')
-        .order('karma_points', { ascending: false })
-        .limit(300);
+      // 2. Include all active registered members from parallel profiles query
 
       if (!profErr && dbProfiles && dbProfiles.length > 0) {
         dbProfiles.forEach((p: any) => {

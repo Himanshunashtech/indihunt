@@ -28,7 +28,29 @@ interface CacheEntry<T> {
   expiresAt: number;
 }
 
+const MAX_L1_ENTRIES = 500;
+const MAX_L1_TTL_SECONDS = 15;
 const memoryStore = new Map<string, CacheEntry<any>>();
+
+function setL1Cache<T>(key: string, value: T, ttlSeconds: number): void {
+  if (ttlSeconds <= 0) {
+    memoryStore.delete(key);
+    return;
+  }
+  const cappedTtl = Math.min(ttlSeconds, MAX_L1_TTL_SECONDS);
+  if (memoryStore.has(key)) {
+    memoryStore.delete(key);
+  } else if (memoryStore.size >= MAX_L1_ENTRIES) {
+    const oldestKey = memoryStore.keys().next().value;
+    if (oldestKey !== undefined) {
+      memoryStore.delete(oldestKey);
+    }
+  }
+  memoryStore.set(key, {
+    value,
+    expiresAt: Date.now() + cappedTtl * 1000,
+  });
+}
 
 /**
  * Cache helper utilities with L1 (Memory) and L2 (Redis) tiers
@@ -40,6 +62,9 @@ export async function getCachedData<T>(key: string): Promise<T | null> {
   const mem = memoryStore.get(key);
   if (mem) {
     if (mem.expiresAt > now) {
+      // Refresh LRU position
+      memoryStore.delete(key);
+      memoryStore.set(key, mem);
       return mem.value as T;
     }
     memoryStore.delete(key);
@@ -50,8 +75,8 @@ export async function getCachedData<T>(key: string): Promise<T | null> {
     if (redis) {
       const data = await redis.get<T>(key);
       if (data !== null && data !== undefined) {
-        // Hydrate L1 memory cache with a 30s TTL
-        memoryStore.set(key, { value: data, expiresAt: now + 30 * 1000 });
+        // Hydrate L1 memory cache with a capped short TTL
+        setL1Cache(key, data, MAX_L1_TTL_SECONDS);
         return data;
       }
     }
@@ -65,21 +90,18 @@ export async function getCachedData<T>(key: string): Promise<T | null> {
 }
 
 export async function setCachedData<T>(key: string, value: T, expireInSeconds: number = 60): Promise<void> {
-  const now = Date.now();
-  // Set in L1 memory cache
-  memoryStore.set(key, {
-    value,
-    expiresAt: now + (expireInSeconds * 1000)
-  });
+  if (expireInSeconds <= 0) {
+    memoryStore.delete(key);
+    return;
+  }
+
+  // Set in L1 memory cache (capped at MAX_L1_TTL_SECONDS)
+  setL1Cache(key, value, expireInSeconds);
 
   // Set in L2 Redis cache
   try {
     if (redis) {
-      if (expireInSeconds) {
-        await redis.set(key, value, { ex: expireInSeconds });
-      } else {
-        await redis.set(key, value);
-      }
+      await redis.set(key, value, { ex: expireInSeconds });
     }
   } catch (error) {
     if (!isDynamicServerError(error)) {
@@ -115,18 +137,13 @@ export async function invalidateCachePattern(prefix: string): Promise<void> {
   try {
     if (redis) {
       let cursor = "0";
-      const keysToDelete: string[] = [];
       do {
         const [nextCursor, matchedKeys] = await redis.scan(cursor, { match: `${prefix}*`, count: 100 });
         cursor = nextCursor;
         if (matchedKeys && matchedKeys.length > 0) {
-          keysToDelete.push(...matchedKeys);
+          await redis.del(...matchedKeys);
         }
-      } while (cursor !== "0" && keysToDelete.length < 500);
-
-      if (keysToDelete.length > 0) {
-        await redis.del(...keysToDelete);
-      }
+      } while (cursor !== "0");
     }
   } catch (error) {
     if (!isDynamicServerError(error)) {

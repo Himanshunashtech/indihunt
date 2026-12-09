@@ -32,7 +32,6 @@ import { useQueryClient } from "@tanstack/react-query";
 import { ReportModal } from "@/components/ReportModal";
 import { CircularLoader } from "@/components/CircularLoader";
 import {
-  supabase,
   getThreadById,
   toggleThreadUpvote,
   getComments,
@@ -122,7 +121,8 @@ export default function ThreadDetailPageClient({
   const router = useRouter();
   const threadId = (params?.id as string) || propThreadId || "";
 
-  const [user, setUser] = useState<any>(null);
+  const reduxUser = useAppSelector((state) => state.auth.user);
+  const user = reduxUser;
   const [newCommentBody, setNewCommentBody] = useState("");
   const [replyToId, setReplyToId] = useState<string | null>(null);
   const [replyBody, setReplyBody] = useState("");
@@ -155,8 +155,7 @@ export default function ThreadDetailPageClient({
     { value: 'ai_generated', label: 'Artificially generated (e.g. ChatGPT)' },
   ];
 
-  const reduxUser = useAppSelector((state) => state.auth.user);
-  const effectiveUserId = reduxUser?.id || user?.id;
+  const effectiveUserId = reduxUser?.id;
 
   const { data: fetchedThread, isLoading: isThreadLoading } = useThread(
     threadId,
@@ -175,23 +174,6 @@ export default function ThreadDetailPageClient({
   );
   const comments = fetchedComments.length > 0 ? fetchedComments : initialComments;
   const toggleThreadUpvoteMutation = useToggleThreadUpvoteMutation();
-
-  // Check auth
-  useEffect(() => {
-    if (!supabase) return;
-
-    supabase.auth.getSession().then(({ data: { session } }) => {
-      setUser(session?.user || null);
-    });
-
-    const {
-      data: { subscription },
-    } = supabase.auth.onAuthStateChange((_event, session) => {
-      setUser(session?.user || null);
-    });
-
-    return () => subscription.unsubscribe();
-  }, []);
 
   // Linked product side-effect if product_id exists
   useEffect(() => {

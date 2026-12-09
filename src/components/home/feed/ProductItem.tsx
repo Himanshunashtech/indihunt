@@ -117,6 +117,7 @@ const ProductItem = memo(function ProductItem({
         websiteUrl={product.website_url}
         size={48}
         alt={product.name}
+        priority={idx < 5}
         className="w-12 h-12 rounded-xl object-cover flex-shrink-0"
       />
 

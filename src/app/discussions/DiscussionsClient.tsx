@@ -32,7 +32,6 @@ import {
 import { ReportModal } from "@/components/ReportModal";
 import { secureApiFetch } from "@/lib/api/client";
 import {
-  supabase,
   getThreads,
   getCachedThreads,
   toggleThreadUpvote,
@@ -45,7 +44,7 @@ import {
   toggleFollowForum,
   getProductSlug,
 } from "@/lib/supabase";
-import { useAppDispatch, setAuthModalOpen } from "@/lib/store";
+import { useAppDispatch, useAppSelector, setAuthModalOpen } from "@/lib/store";
 import Navbar from "@/components/Navbar";
 import DiscussionsSidebar, { DISCUSSIONS_CATEGORIES } from "@/components/DiscussionsSidebar";
 import { CircularLoader } from "@/components/CircularLoader";
@@ -129,7 +128,7 @@ export default function DiscussionsClient({
 }: DiscussionsClientProps = {}) {
   const dispatch = useAppDispatch();
 
-  const [currentUser,    setCurrentUser]    = useState<any>(null);
+  const currentUser = useAppSelector((state) => state.auth.user);
   const [threads,        setThreads]        = useState<Thread[]>(() => {
     if (initialThreads.length > 0) return initialThreads;
     return getCachedThreads();
@@ -153,13 +152,6 @@ export default function DiscussionsClient({
   const [newThreadCategory, setNewThreadCategory] = useState("General");
   const [isSubmitting,     setIsSubmitting]     = useState(false);
   const [followedForums,   setFollowedForums]   = useState<string[]>([]);
-
-  useEffect(() => {
-    if (!supabase) return;
-    supabase.auth.getSession().then(({ data: { session } }) => setCurrentUser(session?.user ?? null));
-    const { data: { subscription } } = supabase.auth.onAuthStateChange((_e, s) => setCurrentUser(s?.user ?? null));
-    return () => subscription.unsubscribe();
-  }, []);
 
   // Load followed categories
   useEffect(() => {

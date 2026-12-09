@@ -48,7 +48,7 @@ import {
   useToggleUpvoteMutation,
 } from "@/hooks/useDb";
 import { useAppDispatch, useAppSelector, setAuthModalOpen } from "@/lib/store";
-import { ReportModal } from "@/components/ReportModal";
+const ReportModal = dynamic(() => import("@/components/ReportModal").then((m) => m.ReportModal), { ssr: false });
 import { useQueryClient } from "@tanstack/react-query";
 import { useWebSocket } from "@/components/WebSocketProvider";
 import SidebarPanel from "./components/SidebarPanel";
@@ -248,7 +248,7 @@ function ProductDetailsContent({
   const product = localProduct || queryProduct || initialProduct;
 
   // Lazy-load comments only when scrolled near comments or when direct deep-linked
-  const [shouldLoadComments, setShouldLoadComments] = useState<boolean>(true);
+  const [shouldLoadComments, setShouldLoadComments] = useState<boolean>(false);
   const commentsSentinelRef = React.useRef<HTMLDivElement>(null);
 
   useEffect(() => {
@@ -310,16 +310,6 @@ function ProductDetailsContent({
   // ==========================================================================
   // DATA STATE
   const [reviews, setReviews] = useState<Review[]>(initialReviews || []);
-
-  useEffect(() => {
-    const pid = (localProduct || initialProduct)?.id;
-    if (!pid || (initialReviews && initialReviews.length > 0)) return;
-    if (reviews.length === 0) {
-      getReviews(pid).then((revs) => {
-        if (Array.isArray(revs)) setReviews(revs);
-      }).catch(() => {});
-    }
-  }, [localProduct?.id, initialProduct?.id]);
   const [alternatives, setAlternatives] = useState<AlternativeProduct[]>(initialAlternatives || []);
   const [forumThreads, setForumThreads] = useState<any[]>([]);
   const [teamMembers, setTeamMembers] = useState<Profile[]>([]);
@@ -998,14 +988,16 @@ function ProductDetailsContent({
         }}
       />
 
-      <ReportModal
-        isOpen={reportModalState.isOpen}
-        onClose={() => setReportModalState(prev => ({ ...prev, isOpen: false }))}
-        targetId={reportModalState.targetId}
-        targetType={reportModalState.targetType}
-        userId={user?.id || null}
-        title={reportModalState.title}
-      />
+      {reportModalState.isOpen && (
+        <ReportModal
+          isOpen={reportModalState.isOpen}
+          onClose={() => setReportModalState(prev => ({ ...prev, isOpen: false }))}
+          targetId={reportModalState.targetId}
+          targetType={reportModalState.targetType}
+          userId={user?.id || null}
+          title={reportModalState.title}
+        />
+      )}
 
       {/* Mobile Fixed Bottom Upvote & Rank Bar (Only visible in Mobile View) */}
       <div className="fixed bottom-0 left-0 right-0 z-40 bg-card/95 backdrop-blur-md border-t border-border/80 p-3 shadow-xl sm:hidden animate-in slide-in-from-bottom duration-300">

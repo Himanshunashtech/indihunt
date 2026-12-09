@@ -55,17 +55,10 @@ export function apiSuccess<T = unknown>(
     return apiSuccessSecure(data, status, headers);
   }
 
-  let body: any = { success: true };
+  const body: ApiSuccessPayload<T> = { success: true };
 
   if (data !== undefined && data !== null) {
-    if (typeof data === 'object' && !Array.isArray(data)) {
-      body = { success: true, ...data };
-      if (!('data' in data)) {
-        body.data = data;
-      }
-    } else {
-      body.data = data;
-    }
+    body.data = data;
   }
 
   return NextResponse.json(body, { status, headers });

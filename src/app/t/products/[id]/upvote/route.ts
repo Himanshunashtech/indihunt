@@ -17,17 +17,18 @@ export async function POST(
 ) {
   try {
     const { id: productId } = await params;
-    const body = await request.json().catch(() => ({}));
-    const { userId } = body;
 
-    console.log(`[API /upvote] Received request for productId="${productId}", userId="${userId}"`);
-
-    if (!userId || !productId) {
-      console.warn('[API /upvote] Missing userId or productId');
-      return apiFailure('Valid userId and productId are required', 400);
+    if (!productId) {
+      console.warn('[API /upvote] Missing productId');
+      return apiFailure('Valid productId is required', 400);
     }
 
     const supabase = await createServerSupabaseClient();
+    const { data: authData, error: authErr } = await supabase.auth.getUser();
+    const effectiveUserId = authData?.user?.id;
+    if (authErr || !effectiveUserId) {
+      return apiFailure('Unauthorized: please sign in to upvote', 401);
+    }
     let targetProductId = productId;
     const isUuid = /^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/i.test(productId);
 
@@ -62,10 +63,6 @@ export async function POST(
       console.warn(`[API /upvote] Product "${productId}" could not be resolved to a valid UUID (resolved: "${targetProductId}")`);
       return apiFailure('Product not found or invalid UUID', 400);
     }
-
-    // Try reading session user if available, fallback to provided userId
-    const { data: authData } = await supabase.auth.getUser().catch(() => ({ data: { user: null } }));
-    const effectiveUserId = authData?.user?.id || userId;
 
     // ── Pillar 4: Anti-Fraud & Velocity Protection ──
     const clientIp = request.headers.get('x-forwarded-for')?.split(',')[0]?.trim() || request.headers.get('x-real-ip') || '127.0.0.1';
@@ -181,11 +178,6 @@ export async function POST(
       invalidateCache('public_products'),
       invalidateCache(`upvotes:user:${effectiveUserId}`),
       invalidateCache(`upvotes_full:user:${effectiveUserId}`),
-      ...(userId && userId !== effectiveUserId ? [
-        invalidateCache(`upvotes:user:${userId}`),
-        invalidateCache(`upvotes_full:user:${userId}`),
-        invalidateCache(`bootstrap:${userId}`),
-      ] : []),
       invalidateCache(`bootstrap:${effectiveUserId}`),
       bumpFeedVersion(),
     ]);
@@ -203,15 +195,15 @@ export async function POST(
           const { data: voter } = await supabase
             .from('profiles')
             .select('full_name, username, avatar_url')
-            .eq('id', userId)
+            .eq('id', effectiveUserId)
             .single();
 
           const makerId = product?.maker_id;
           // Don't notify if the voter IS the maker
-          if (makerId && makerId !== userId) {
+          if (makerId && makerId !== effectiveUserId) {
             await supabase.from('notifications').insert({
               user_id: makerId,
-              actor_id: userId,
+              actor_id: effectiveUserId,
               type: 'upvote',
               entity_type: 'product',
               entity_id: targetProductId,

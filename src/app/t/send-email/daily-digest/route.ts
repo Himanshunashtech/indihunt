@@ -1,48 +1,80 @@
 import { NextResponse } from 'next/server';
-import { apiSuccessSecure } from '@/lib/api/response';
+import { apiSuccessSecure, apiFailure } from '@/lib/api/response';
 import { getProducts } from '@/lib/supabase';
 import { createClient } from '@supabase/supabase-js';
+import { createServerSupabaseClient } from '@/lib/supabase/server';
 
 export const dynamic = 'force-dynamic';
 
 const supabaseUrl = process.env.NEXT_PUBLIC_SUPABASE_URL || '';
-const serviceRoleKey = process.env.SUPABASE_SERVICE_ROLE_KEY || process.env.NEXT_PUBLIC_SUPABASE_SERVICE_ROLE_KEY || '';
-const supabaseKey = serviceRoleKey || process.env.NEXT_PUBLIC_SUPABASE_ANON_KEY || '';
-const dbClient = supabaseUrl && supabaseKey ? createClient(supabaseUrl, supabaseKey) : null;
+const serviceRoleKey = process.env.SUPABASE_SERVICE_ROLE_KEY || '';
+const dbClient = supabaseUrl && serviceRoleKey ? createClient(supabaseUrl, serviceRoleKey) : null;
+
+const DIGEST_PRODUCT_COLS =
+  'id, name, tagline, logo_url, tags, category, status, scheduled_for, created_at, upvotes_count, comments_count, is_promoted, is_deleted';
+
+function escapeHtml(val: unknown): string {
+  return String(val ?? '')
+    .replace(/&/g, '&amp;')
+    .replace(/</g, '&lt;')
+    .replace(/>/g, '&gt;')
+    .replace(/"/g, '&quot;')
+    .replace(/'/g, '&#x27;');
+}
+
+async function authorizeDigestRequest(req: Request): Promise<NextResponse | null> {
+  const cronSecret = process.env.CRON_SECRET;
+  const authHeader = req.headers.get('authorization') || '';
+  if (cronSecret && authHeader === `Bearer ${cronSecret}`) {
+    return null;
+  }
+
+  try {
+    const supabase = await createServerSupabaseClient();
+    const { data: { user }, error } = await supabase.auth.getUser();
+    if (!error && user) {
+      const { data: profile } = await supabase
+        .from('profiles')
+        .select('role')
+        .eq('id', user.id)
+        .maybeSingle();
+      if (profile?.role === 'admin') {
+        return null;
+      }
+      return apiFailure('Forbidden - Admin or CRON_SECRET required', 403);
+    }
+  } catch {}
+
+  return apiFailure('Unauthorized', 401);
+}
 
 async function getFreshProducts(): Promise<any[]> {
-  const base = (await getProducts()) || [];
-
-  if (!dbClient) return base;
+  if (!dbClient) {
+    return (await getProducts()) || [];
+  }
 
   try {
     const { data, error } = await dbClient
       .from('products')
-      .select('*')
-      .or('is_deleted.is.null,is_deleted.eq.false')
+      .select(DIGEST_PRODUCT_COLS)
+      .eq('is_deleted', false)
       .order('created_at', { ascending: false })
       .limit(300);
 
     if (error) {
       console.error('[Digest] fresh query error:', error.message);
-      return base;
+      return (await getProducts()) || [];
     }
 
     const now = new Date();
-    const map = new Map<string, any>();
-    base.forEach((p: any) => map.set(p.id, p));
-    (data || []).forEach((p: any) => {
-      const fixed =
-        p.status === 'scheduled' && p.scheduled_for && new Date(p.scheduled_for) <= now
-          ? { ...p, status: 'live' }
-          : p;
-      // keep getProducts() version if it exists (it has the normalized fields)
-      if (!map.has(p.id)) map.set(p.id, fixed);
-    });
-    return Array.from(map.values());
+    return (data || []).map((p: any) =>
+      p.status === 'scheduled' && p.scheduled_for && new Date(p.scheduled_for) <= now
+        ? { ...p, status: 'live' }
+        : p
+    );
   } catch (e: any) {
     console.error('[Digest] fresh query exception:', e?.message);
-    return base;
+    return (await getProducts()) || [];
   }
 }
 
@@ -56,6 +88,9 @@ export async function GET(req: Request) {
 
 async function handleDailyDigest(req: Request) {
   try {
+    const authError = await authorizeDigestRequest(req);
+    if (authError) return authError;
+
     const prods = await getFreshProducts();
 
     const now = new Date();
@@ -247,9 +282,9 @@ async function handleDailyDigest(req: Request) {
 
     // Billboard Ad HTML component for email
     const renderBillboardAdHtml = (ad: any) => {
-      const destUrl = getAdClickUrl(ad);
-      const imgUrl = ensureAbsoluteUrl(ad.image_url, 'https://indihunt.in/supabase_ad_banner.webp');
-      const adTitle = ad.title || 'Featured Partner';
+      const destUrl = escapeHtml(getAdClickUrl(ad));
+      const imgUrl = escapeHtml(ensureAbsoluteUrl(ad.image_url, 'https://indihunt.in/supabase_ad_banner.webp'));
+      const adTitle = escapeHtml(ad.title || 'Featured Partner');
 
       return `
       <table role="presentation" width="100%" cellpadding="0" cellspacing="0" border="0" style="margin-bottom: 24px; margin-top: 10px;">
@@ -281,11 +316,13 @@ async function handleDailyDigest(req: Request) {
 
     // Table-based row layout for top products
     const formatProductItem = (p: any, idx: number) => {
-      const logo = p.logo_url || "https://images.unsplash.com/photo-1516321318423-f06f85e504b3?auto=format&fit=crop&w=120&h=120&q=80";
-      const category = p.tags && p.tags[0] ? p.tags[0] : (p.category || "Productivity");
-      const commentsCount = p.comments_count || p.commentsCount || 0;
-      const slug = encodeURIComponent(p.name.toLowerCase().replace(/[^a-z0-9]+/g, '-'));
+      const logo = escapeHtml(p.logo_url || "https://images.unsplash.com/photo-1516321318423-f06f85e504b3?auto=format&fit=crop&w=120&h=120&q=80");
+      const category = escapeHtml(p.tags && p.tags[0] ? p.tags[0] : (p.category || "Productivity"));
+      const commentsCount = Number(p.comments_count || p.commentsCount || 0);
+      const slug = encodeURIComponent(String(p.name || '').toLowerCase().replace(/[^a-z0-9]+/g, '-'));
       const productUrl = `https://indihunt.in/products/${slug}`;
+      const safeName = escapeHtml(p.name);
+      const safeTagline = escapeHtml(p.tagline || '');
       const promotedBadge = (p.is_promoted || p.promoted)
         ? `<span style="background: #f1f5f9; color: #475569; padding: 1px 6px; border-radius: 4px; font-size: 10px; font-weight: 600;">&nbsp;•&nbsp;Promoted</span>`
         : '';
@@ -295,13 +332,13 @@ async function handleDailyDigest(req: Request) {
         <tr>
           <td width="52" valign="top" style="padding-right: 14px; width: 52px;">
             <a href="${productUrl}" target="_blank" style="text-decoration: none;">
-              <img src="${logo}" alt="${p.name}" width="52" height="52" style="width: 52px; height: 52px; border-radius: 10px; object-fit: cover; border: 1px solid #e2e8f0; display: block;" />
+              <img src="${logo}" alt="${safeName}" width="52" height="52" style="width: 52px; height: 52px; border-radius: 10px; object-fit: cover; border: 1px solid #e2e8f0; display: block;" />
             </a>
           </td>
           <td valign="top" style="padding-right: 12px;">
             <div style="font-size: 15px; font-weight: 700; color: #0f172a; line-height: 1.3;">
-              <a href="${productUrl}" target="_blank" style="color: #0f172a; text-decoration: none;">${idx + 1}. ${p.name}</a>
-              <span style="font-weight: 400; color: #475569;"> — ${p.tagline || ''}</span>
+              <a href="${productUrl}" target="_blank" style="color: #0f172a; text-decoration: none;">${idx + 1}. ${safeName}</a>
+              <span style="font-weight: 400; color: #475569;"> — ${safeTagline}</span>
             </div>
             <div style="font-size: 12px; color: #64748b; margin-top: 6px;">
               <span>💬 ${commentsCount}</span>

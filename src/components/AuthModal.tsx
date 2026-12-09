@@ -78,9 +78,14 @@ export default function AuthModal() {
     if (window.turnstile) {
       renderWidget();
     } else {
+      let attempts = 0;
+      const maxAttempts = 50; // 10s max polling (50 * 200ms)
       const interval = setInterval(() => {
+        attempts += 1;
         if (window.turnstile) {
           renderWidget();
+          clearInterval(interval);
+        } else if (attempts >= maxAttempts) {
           clearInterval(interval);
         }
       }, 200);

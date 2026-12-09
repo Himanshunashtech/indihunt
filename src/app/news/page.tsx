@@ -76,12 +76,16 @@ export default function DailyNewsPage() {
   }, [initFeeds]);
 
   // Load next day
-  const loadNextDay = async () => {
-    if (loadingRef.current || loadingMore) return;
+  const feedsRef = useRef(feeds);
+  feedsRef.current = feeds;
+
+  const loadNextDay = useCallback(async () => {
+    if (loadingRef.current) return;
     setLoadingMore(true);
     loadingRef.current = true;
 
-    const lastFeed = feeds[feeds.length - 1];
+    const currentFeeds = feedsRef.current;
+    const lastFeed = currentFeeds[currentFeeds.length - 1];
     if (!lastFeed) {
       setLoadingMore(false);
       loadingRef.current = false;
@@ -89,30 +93,35 @@ export default function DailyNewsPage() {
     }
     const nextDate = new Date(lastFeed.date);
     nextDate.setDate(lastFeed.date.getDate() - 1);
-    const nextOffset = feeds.length;
+    const nextOffset = currentFeeds.length;
 
     const nextFeed = await loadDayFeed(nextDate, nextOffset);
     setFeeds(prev => [...prev, nextFeed]);
     
     setLoadingMore(false);
     loadingRef.current = false;
-  };
+  }, []);
 
-  // Auto scroll listener
+  // Auto scroll listener (throttled via rAF, attached once)
   useEffect(() => {
+    let ticking = false;
     const handleScroll = () => {
-      if (typeof window === "undefined") return;
-      if (
-        window.innerHeight + window.scrollY >=
-        document.documentElement.scrollHeight - 300
-      ) {
-        loadNextDay();
-      }
+      if (typeof window === "undefined" || ticking) return;
+      ticking = true;
+      window.requestAnimationFrame(() => {
+        ticking = false;
+        if (
+          window.innerHeight + window.scrollY >=
+          document.documentElement.scrollHeight - 300
+        ) {
+          loadNextDay();
+        }
+      });
     };
 
-    window.addEventListener("scroll", handleScroll);
+    window.addEventListener("scroll", handleScroll, { passive: true });
     return () => window.removeEventListener("scroll", handleScroll);
-  }, [feeds, loadingMore]);
+  }, [loadNextDay]);
 
   const getDomain = (urlStr?: string) => {
     if (!urlStr) return "";

@@ -2,16 +2,23 @@ import { NextRequest } from 'next/server';
 import crypto from 'crypto';
 import { apiSuccessSecure, apiFailure } from '@/lib/api/response';
 import { getCachedData, setCachedData } from '@/lib/redis';
+import { createServerSupabaseClient } from '@/lib/supabase/server';
 
 export const dynamic = 'force-dynamic';
 
-const GEMINI_API_KEY = process.env.GEMINI_API_KEY || process.env.NEXT_PUBLIC_GEMINI_API_KEY || '';
+const GEMINI_API_KEY = process.env.GEMINI_API_KEY || '';
 
 export async function POST(request: NextRequest) {
   try {
+    const supabase = await createServerSupabaseClient();
+    const { data: { user }, error: authErr } = await supabase.auth.getUser();
+    if (authErr || !user) {
+      return apiFailure('Unauthorized', 401);
+    }
+
     const { prompt } = await request.json();
 
-    if (!prompt) {
+    if (!prompt || typeof prompt !== 'string') {
       return apiFailure('Prompt is required', 400);
     }
 

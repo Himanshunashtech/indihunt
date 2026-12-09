@@ -1,6 +1,6 @@
 import { NextRequest } from 'next/server';
 import { createServerSupabaseClient } from '@/lib/supabase/server';
-import { getCachedData, setCachedData, invalidateCache } from '@/lib/redis';
+import { getCachedData, setCachedData, invalidateCache, invalidateCachePattern } from '@/lib/redis';
 import { apiSuccessSecure, apiFailure, PUBLIC_CACHE_HEADERS, isValidUUID } from '@/lib/api/response';
 import { checkContentViolation, getProductSlug } from '@/lib/supabase';
 
@@ -18,6 +18,14 @@ async function findThreadBySlugOrId(id: string, supabase: any) {
   }
 
   const decoded = decodeURIComponent(id).toLowerCase().trim();
+
+  // 0. Try direct slug lookup first
+  const { data: slugMatch } = await supabase
+    .from('threads')
+    .select('id, title, body, category, product_id, upvotes_count, comments_count, created_at, user:profiles(id, username, full_name, avatar_url, headline, karma_points)')
+    .eq('slug', decoded)
+    .maybeSingle();
+  if (slugMatch) return slugMatch;
 
   // 1. Try targeted search using title keywords
   const words = decoded.split(/[-_]+/).filter((w) => w.length > 2);
@@ -112,12 +120,14 @@ export async function PUT(
 ) {
   try {
     const { id } = await params;
-    const body = await request.json();
-    const { userId, title, body: threadBody, category } = body;
-
-    if (!userId) {
-      return apiFailure('Missing userId', 400);
+    const supabase = await createServerSupabaseClient();
+    const { data: { user }, error: authErr } = await supabase.auth.getUser();
+    if (authErr || !user) {
+      return apiFailure('Unauthorized', 401);
     }
+
+    const body = await request.json();
+    const { title, body: threadBody, category } = body;
 
     const updates: Record<string, any> = {};
 
@@ -141,13 +151,12 @@ export async function PUT(
       updates.category = category;
     }
 
-    const supabase = await createServerSupabaseClient();
     const { data: updatedThread, error } = await supabase
       .from('threads')
       .update(updates)
       .eq('id', id)
-      .eq('user_id', userId)
-      .select('*')
+      .eq('user_id', user.id)
+      .select('id, title, body, category, product_id, upvotes_count, comments_count, created_at')
       .single();
 
     if (error) {
@@ -158,7 +167,7 @@ export async function PUT(
     await Promise.allSettled([
       invalidateCache(`thread_detail_${id}`),
       slug ? invalidateCache(`thread_detail_${slug.toLowerCase()}`) : Promise.resolve(),
-      invalidateCache('threads_all_50'),
+      invalidateCachePattern('threads_'),
     ]);
 
     return apiSuccessSecure(updatedThread);
@@ -168,29 +177,30 @@ export async function PUT(
 }
 
 export async function DELETE(
-  request: NextRequest,
+  _request: NextRequest,
   { params }: { params: Promise<{ id: string }> }
 ) {
   try {
     const { id } = await params;
-    const { searchParams } = new URL(request.url);
-    const userId = searchParams.get('userId');
-
     const supabase = await createServerSupabaseClient();
-    let query = supabase.from('threads').delete().eq('id', id);
-
-    if (userId) {
-      query = query.eq('user_id', userId);
+    const { data: { user }, error: authErr } = await supabase.auth.getUser();
+    if (authErr || !user) {
+      return apiFailure('Unauthorized', 401);
     }
 
-    const { error } = await query;
+    const { error } = await supabase
+      .from('threads')
+      .delete()
+      .eq('id', id)
+      .eq('user_id', user.id);
+
     if (error) {
       return apiFailure(error.message, 500);
     }
 
     await Promise.allSettled([
       invalidateCache(`thread_detail_${id}`),
-      invalidateCache('threads_all_50'),
+      invalidateCachePattern('threads_'),
     ]);
 
     return apiSuccessSecure({ deleted: true }, 200);

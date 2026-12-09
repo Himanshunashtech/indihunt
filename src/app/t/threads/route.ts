@@ -1,6 +1,6 @@
 import { NextRequest } from 'next/server';
 import { createServerSupabaseClient } from '@/lib/supabase/server';
-import { getCachedData, setCachedData, invalidateCache } from '@/lib/redis';
+import { getCachedData, setCachedData, invalidateCachePattern } from '@/lib/redis';
 import { apiSuccessSecure, apiFailure, PUBLIC_CACHE_HEADERS } from '@/lib/api/response';
 import { checkContentViolation } from '@/lib/supabase';
 
@@ -14,7 +14,8 @@ export async function GET(request: NextRequest) {
     const category = searchParams.get('category');
     const productId = searchParams.get('productId') || searchParams.get('product_id');
     const queryStr = searchParams.get('q') || searchParams.get('search');
-    const limit = parseInt(searchParams.get('limit') || (queryStr ? '100' : '50'), 10);
+    const rawLimit = parseInt(searchParams.get('limit') || (queryStr ? '100' : '50'), 10);
+    const limit = Math.min(Number.isFinite(rawLimit) && rawLimit > 0 ? rawLimit : 50, 100);
 
     const cacheKey = productId
       ? `threads_product_${productId}_${limit}`
@@ -47,7 +48,10 @@ export async function GET(request: NextRequest) {
     }
 
     if (queryStr) {
-      query = query.or(`title.ilike.%${queryStr}%,body.ilike.%${queryStr}%`);
+      const safeQ = queryStr.replace(/[%,()*\\]/g, ' ').trim();
+      if (safeQ) {
+        query = query.or(`title.ilike.%${safeQ}%,body.ilike.%${safeQ}%`);
+      }
     }
 
     const { data: threadsData, error } = await query;
@@ -84,13 +88,19 @@ export async function GET(request: NextRequest) {
 
 export async function POST(request: NextRequest) {
   try {
+    const supabase = await createServerSupabaseClient();
+    const { data: { user }, error: authErr } = await supabase.auth.getUser();
+    if (authErr || !user) {
+      return apiFailure('Unauthorized: please sign in to create a thread', 401);
+    }
+
     const body = await request.json();
-    const { title, body: threadBody, category, user_id, userId, product_id, productId } = body;
-    const authorId = user_id || userId;
+    const { title, body: threadBody, category, product_id, productId } = body;
+    const authorId = user.id;
     const linkedProductId = product_id || productId;
 
-    if (!title || !threadBody || !authorId) {
-      return apiFailure('Missing required fields (title, body, userId)', 400);
+    if (!title || !threadBody) {
+      return apiFailure('Missing required fields (title, body)', 400);
     }
 
     const titleViolation = checkContentViolation(title);
@@ -103,7 +113,6 @@ export async function POST(request: NextRequest) {
       return apiFailure(bodyViolation.message || 'Content violation in thread body', 400);
     }
 
-    const supabase = await createServerSupabaseClient();
     const { data: newThread, error } = await supabase
       .from('threads')
       .insert({
@@ -122,17 +131,13 @@ export async function POST(request: NextRequest) {
       return apiFailure(error.message, 500);
     }
 
-    await supabase.from('thread_upvotes').insert({
-      thread_id: newThread.id,
-      user_id: authorId,
-    });
-
-    await invalidateCache('threads_all_50');
-    if (category) await invalidateCache(`threads_${category}_50`);
-    if (linkedProductId) {
-      await invalidateCache(`threads_product_${linkedProductId}_50`);
-      await invalidateCache(`threads_product_${linkedProductId}_100`);
-    }
+    await Promise.allSettled([
+      supabase.from('thread_upvotes').insert({
+        thread_id: newThread.id,
+        user_id: authorId,
+      }),
+      invalidateCachePattern('threads_'),
+    ]);
 
     return apiSuccessSecure({ ...newThread, has_upvoted: true }, 201);
   } catch (error: any) {

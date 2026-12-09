@@ -43,6 +43,7 @@ import {
   CreditCard,
 } from "lucide-react";
 import { supabase, scheduleProductDeletion, cancelProductDeletion, Product } from "@/lib/supabase";
+import { useAppSelector } from "@/lib/store";
 
 // ────────────────────────────────────────────
 // FAQ DATA — 20 detailed Q&As
@@ -343,7 +344,7 @@ function IndiBot({ onClose }: { onClose: () => void }) {
   const [userProducts, setUserProducts] = useState<Product[]>([]);
   const [selectedProduct, setSelectedProduct] = useState<Product | null>(null);
   const [deletionReason, setDeletionReason] = useState("");
-  const [currentUser, setCurrentUser] = useState<any>(null);
+  const currentUser = useAppSelector((state) => state.auth.user);
   const [isTyping, setIsTyping] = useState(false);
   const [faqResults, setFaqResults] = useState<FAQItem[]>([]);
   const bottomRef = useRef<HTMLDivElement>(null);
@@ -354,13 +355,6 @@ function IndiBot({ onClose }: { onClose: () => void }) {
   }, [messages, isTyping]);
 
   useEffect(() => {
-    // Load user session
-    supabase?.auth.getSession().then(({ data }) => {
-      if (data.session) {
-        setCurrentUser(data.session.user);
-      }
-    });
-
     // Show welcome message
     addBotMessage(
       "👋 Hi! I'm **IndiBot**, your IndiHunt assistant.\n\nI can help you with launching products, understanding features, community guidelines, and more.\n\nWhat would you like help with?",
@@ -714,7 +708,13 @@ function IndiBot({ onClose }: { onClose: () => void }) {
   };
 
   const renderMarkdown = (text: string) => {
-    return text
+    const escaped = text
+      .replace(/&/g, "&amp;")
+      .replace(/</g, "&lt;")
+      .replace(/>/g, "&gt;")
+      .replace(/"/g, "&quot;")
+      .replace(/'/g, "&#39;");
+    return escaped
       .replace(/\*\*(.*?)\*\*/g, "<strong>$1</strong>")
       .replace(/\*(.*?)\*/g, "<em>$1</em>")
       .replace(/\n/g, "<br />");

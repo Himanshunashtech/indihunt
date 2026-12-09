@@ -1,10 +1,26 @@
 import { NextRequest } from 'next/server';
 import { apiSuccessSecure, apiFailure } from '@/lib/api/response';
+import { createServerSupabaseClient } from '@/lib/supabase/server';
 
 export const dynamic = 'force-dynamic';
 
+function escapeHtml(val: unknown): string {
+  return String(val ?? '')
+    .replace(/&/g, '&amp;')
+    .replace(/</g, '&lt;')
+    .replace(/>/g, '&gt;')
+    .replace(/"/g, '&quot;')
+    .replace(/'/g, '&#x27;');
+}
+
 export async function POST(req: NextRequest) {
   try {
+    const supabase = await createServerSupabaseClient();
+    const { data: { user }, error: authErr } = await supabase.auth.getUser();
+    if (authErr || !user) {
+      return apiFailure('Unauthorized', 401);
+    }
+
     const { to, productName, productSlug, makerName } = await req.json();
 
     if (!to || !productName) {
@@ -16,9 +32,15 @@ export async function POST(req: NextRequest) {
       return apiFailure('Email service not configured', 500);
     }
 
-    const productUrl = `https://indihunt.in/products/${productSlug || encodeURIComponent(productName.toLowerCase().replace(/[^a-z0-9]+/g, '-'))}`;
+    const safeSlug = encodeURIComponent(
+      String(productSlug || String(productName).toLowerCase().replace(/[^a-z0-9]+/g, '-'))
+    );
+    const productUrl = `https://indihunt.in/products/${safeSlug}`;
     const createAdUrl = 'https://indihunt.in/advertise';
-    const firstName = (makerName || 'there').split(' ')[0];
+    const firstName = String(makerName || 'there').split(' ')[0];
+    const safeFirstName = escapeHtml(firstName);
+    const safeProductName = escapeHtml(productName);
+    const safeProductUrl = escapeHtml(productUrl);
 
     const plainTextContent = `Hi ${firstName},
 
@@ -43,9 +65,9 @@ IndiHunt Team`;
   </head>
   <body style="font-family: -apple-system, BlinkMacSystemFont, 'Segoe UI', Arial, sans-serif; font-size: 15px; color: #1a1a1a; line-height: 1.6; margin: 0; padding: 0; background-color: #ffffff;">
     <div style="max-width: 560px; margin: 0 auto; padding: 32px 20px;">
-      <p style="margin: 0 0 16px 0;">Hi ${firstName},</p>
-      <p style="margin: 0 0 16px 0;">${productName} is now  scheduled on IndiHunt.</p>
-      <p style="margin: 0 0 16px 0;">Here's your product page: <a href="${productUrl}" style="color: #2563eb;">${productUrl}</a></p>
+      <p style="margin: 0 0 16px 0;">Hi ${safeFirstName},</p>
+      <p style="margin: 0 0 16px 0;">${safeProductName} is now scheduled on IndiHunt.</p>
+      <p style="margin: 0 0 16px 0;">Here's your product page: <a href="${safeProductUrl}" style="color: #2563eb;">${safeProductUrl}</a></p>
       <p style="margin: 0 0 16px 0;">If you'd like extra visibility on launch day, you can look into featured placement here: <a href="${createAdUrl}" style="color: #2563eb;">${createAdUrl}</a></p>
       <p style="margin: 0 0 24px 0;">Congrats on the launch!</p>
       <p style="margin: 0; color: #666666;">Best,<br />IndiHunt Team</p>

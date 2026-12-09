@@ -1,58 +1,70 @@
 import { NextRequest } from 'next/server';
 import { createServerSupabaseClient } from '@/lib/supabase/server';
-import { getCachedData, invalidateCache } from '@/lib/redis';
+import { invalidateCache, invalidateCachePattern } from '@/lib/redis';
 import { apiSuccessSecure, apiFailure } from '@/lib/api/response';
 import { getProductSlug } from '@/lib/supabase';
 
 export const dynamic = 'force-dynamic';
 
 export async function POST(
-  request: NextRequest,
+  _request: NextRequest,
   { params }: { params: Promise<{ id: string }> }
 ) {
   try {
     const { id: threadId } = await params;
-    const body = await request.json().catch(() => ({}));
-    const { userId, user_id } = body;
-    const uId = userId || user_id;
-
-    if (!uId || !threadId) {
-      return apiFailure('Valid userId and threadId are required', 400);
+    if (!threadId) {
+      return apiFailure('Valid threadId is required', 400);
     }
 
     const supabase = await createServerSupabaseClient();
+    const { data: authData, error: authErr } = await supabase.auth.getUser();
+    const effectiveUserId = authData?.user?.id;
+    if (authErr || !effectiveUserId) {
+      return apiFailure('Unauthorized: please sign in to upvote', 401);
+    }
+
     let targetThreadId = threadId;
     const isUuid = /^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/i.test(threadId);
 
     if (!isUuid) {
       const decoded = decodeURIComponent(threadId).toLowerCase().trim();
-      const words = decoded.split(/[-_]+/).filter((w) => w.length > 2);
-      let candidates: any[] = [];
-      if (words.length > 0) {
-        const keywordPattern = `%${words.slice(0, 3).join('%')}%`;
-        const { data } = await supabase
-          .from('threads')
-          .select('id, title')
-          .ilike('title', keywordPattern)
-          .limit(15);
-        candidates = data || [];
-      }
-      if (!candidates.length) {
-        const { data } = await supabase
-          .from('threads')
-          .select('id, title')
-          .order('created_at', { ascending: false })
-          .limit(50);
-        candidates = data || [];
-      }
-      const matched = candidates.find(
-        (t: any) =>
-          getProductSlug(t.title).toLowerCase() === decoded ||
-          t.title.toLowerCase().replace(/[^a-z0-9]+/g, '-') === decoded ||
-          t.id === threadId
-      );
-      if (matched) {
-        targetThreadId = matched.id;
+      const { data: slugMatch } = await supabase
+        .from('threads')
+        .select('id')
+        .eq('slug', decoded)
+        .maybeSingle();
+
+      if (slugMatch) {
+        targetThreadId = slugMatch.id;
+      } else {
+        const words = decoded.split(/[-_]+/).filter((w) => w.length > 2);
+        let candidates: any[] = [];
+        if (words.length > 0) {
+          const keywordPattern = `%${words.slice(0, 3).join('%')}%`;
+          const { data } = await supabase
+            .from('threads')
+            .select('id, title')
+            .ilike('title', keywordPattern)
+            .limit(15);
+          candidates = data || [];
+        }
+        if (!candidates.length) {
+          const { data } = await supabase
+            .from('threads')
+            .select('id, title')
+            .order('created_at', { ascending: false })
+            .limit(50);
+          candidates = data || [];
+        }
+        const matched = candidates.find(
+          (t: any) =>
+            getProductSlug(t.title).toLowerCase() === decoded ||
+            t.title.toLowerCase().replace(/[^a-z0-9]+/g, '-') === decoded ||
+            t.id === threadId
+        );
+        if (matched) {
+          targetThreadId = matched.id;
+        }
       }
     }
 
@@ -71,10 +83,6 @@ export async function POST(
         dbClient = supabase;
       }
     }
-
-    // Try reading session user if available, fallback to provided userId
-    const { data: authData } = await supabase.auth.getUser().catch(() => ({ data: { user: null } }));
-    const effectiveUserId = authData?.user?.id || uId;
 
     const { data: existing, error: existingErr } = await dbClient
       .from('thread_upvotes')
@@ -140,7 +148,7 @@ export async function POST(
     await Promise.allSettled([
       invalidateCache(`thread_detail_${threadId.toLowerCase()}`),
       invalidateCache(`thread_detail_${targetThreadId}`),
-      invalidateCache('threads_all_50'),
+      invalidateCachePattern('threads_'),
     ]);
 
     return apiSuccessSecure({

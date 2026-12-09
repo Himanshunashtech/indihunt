@@ -30,12 +30,26 @@ const DEFAULT_BILLBOARDS: BillboardAd[] = [
   }
 ];
 
+async function requireAdmin() {
+  const supabase = await createServerSupabaseClient();
+  const { data: { user }, error } = await supabase.auth.getUser();
+  if (error || !user) return { supabase, error: apiFailure('Unauthorized', 401) };
+  const { data: profile } = await supabase.from('profiles').select('role').eq('id', user.id).maybeSingle();
+  if (profile?.role !== 'admin') return { supabase, error: apiFailure('Forbidden', 403) };
+  return { supabase, error: null };
+}
+
 export async function GET(request: NextRequest) {
   try {
     const { searchParams } = new URL(request.url);
     const sessionId = searchParams.get('sessionId');
     const lastSeenId = searchParams.get('lastSeenId');
     const adminMode = searchParams.get('admin') === 'true';
+
+    if (adminMode) {
+      const { error: adminErr } = await requireAdmin();
+      if (adminErr) return adminErr;
+    }
 
     let ads: BillboardAd[] = [];
     const cacheKey = adminMode ? 'billboards_admin' : 'billboards_active';
@@ -111,14 +125,17 @@ export async function GET(request: NextRequest) {
 
 export async function POST(request: NextRequest) {
   try {
+    const { supabase, error: adminErr } = await requireAdmin();
+    if (adminErr) return adminErr;
+
     const body = await request.json();
-    const supabase = await createServerSupabaseClient();
     const { data, error } = await supabase.from('billboard_ads').insert(body).select('*').single();
     if (error) return apiFailure(error.message, 500);
 
-    // Invalidate cache
-    await invalidateCache('billboards_admin');
-    await invalidateCache('billboards_active');
+    await Promise.all([
+      invalidateCache('billboards_admin'),
+      invalidateCache('billboards_active'),
+    ]);
 
     return apiSuccessSecure(data, 201);
   } catch (err: any) {
@@ -128,17 +145,20 @@ export async function POST(request: NextRequest) {
 
 export async function PUT(request: NextRequest) {
   try {
+    const { supabase, error: adminErr } = await requireAdmin();
+    if (adminErr) return adminErr;
+
     const body = await request.json();
     const { id, ...updates } = body;
     if (!id) return apiFailure('Missing billboard id', 400);
 
-    const supabase = await createServerSupabaseClient();
     const { data, error } = await supabase.from('billboard_ads').update(updates).eq('id', id).select('*').single();
     if (error) return apiFailure(error.message, 500);
 
-    // Invalidate cache
-    await invalidateCache('billboards_admin');
-    await invalidateCache('billboards_active');
+    await Promise.all([
+      invalidateCache('billboards_admin'),
+      invalidateCache('billboards_active'),
+    ]);
 
     return apiSuccessSecure(data);
   } catch (err: any) {
@@ -148,17 +168,20 @@ export async function PUT(request: NextRequest) {
 
 export async function DELETE(request: NextRequest) {
   try {
+    const { supabase, error: adminErr } = await requireAdmin();
+    if (adminErr) return adminErr;
+
     const { searchParams } = new URL(request.url);
     const id = searchParams.get('id');
     if (!id) return apiFailure('Missing billboard id', 400);
 
-    const supabase = await createServerSupabaseClient();
     const { error } = await supabase.from('billboard_ads').delete().eq('id', id);
     if (error) return apiFailure(error.message, 500);
 
-    // Invalidate cache
-    await invalidateCache('billboards_admin');
-    await invalidateCache('billboards_active');
+    await Promise.all([
+      invalidateCache('billboards_admin'),
+      invalidateCache('billboards_active'),
+    ]);
 
     return apiSuccessSecure({ success: true, id });
   } catch (err: any) {

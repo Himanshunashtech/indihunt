@@ -8,8 +8,14 @@ export const dynamic = "force-dynamic";
  * Pillar 2: Write-Behind Batch Flusher
  * Flushes dirty vote deltas from Redis / memory store into PostgreSQL in single batch transactions.
  */
-export async function POST(_request: NextRequest) {
+export async function POST(request: NextRequest) {
   try {
+    const cronSecret = process.env.CRON_SECRET;
+    const authHeader = request.headers.get("authorization") || "";
+    if (!cronSecret || authHeader !== `Bearer ${cronSecret}`) {
+      return apiFailure("Unauthorized", 401);
+    }
+
     const start = performance.now();
     const result = await flushDirtyUpvotes();
     const durationMs = Math.round((performance.now() - start) * 100) / 100;

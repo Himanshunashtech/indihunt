@@ -2,7 +2,7 @@ import { NextRequest } from 'next/server';
 import { createServerSupabaseClient } from '@/lib/supabase/server';
 import { createAdminSupabaseClient } from '@/lib/supabase/admin';
 import { getCachedData, setCachedData, invalidateCache, invalidateCachePattern } from '@/lib/redis';
-import { apiSuccessSecure, apiFailure } from '@/lib/api/response';
+import { apiSuccessSecure, apiFailure, PUBLIC_CACHE_HEADERS } from '@/lib/api/response';
 import { checkContentViolation, DEFAULT_STORIES } from '@/lib/supabase';
 
 export const dynamic = 'force-dynamic';
@@ -20,14 +20,15 @@ export async function GET(request: NextRequest) {
     const { searchParams } = new URL(request.url);
     const category = searchParams.get('category');
     const search = searchParams.get('search');
-    const limit = parseInt(searchParams.get('limit') || '50', 10);
+    const rawLimit = parseInt(searchParams.get('limit') || '50', 10);
+    const limit = Math.min(Number.isFinite(rawLimit) && rawLimit > 0 ? rawLimit : 50, 100);
 
     const cacheKey = `stories_${category || 'all'}_${limit}`;
 
     if (!search) {
       const cached = await getCachedData<any[]>(cacheKey);
       if (cached && Array.isArray(cached) && cached.length > 0) {
-        return apiSuccessSecure(cached);
+        return apiSuccessSecure(cached, 200, PUBLIC_CACHE_HEADERS);
       }
     }
 
@@ -147,7 +148,7 @@ export async function GET(request: NextRequest) {
       await setCachedData(cacheKey, list, 120);
     }
 
-    return apiSuccessSecure(list);
+    return apiSuccessSecure(list, 200, search ? undefined : PUBLIC_CACHE_HEADERS);
   } catch (error: any) {
     return apiFailure(error?.message || 'Failed to fetch stories', 500);
   }
@@ -155,12 +156,18 @@ export async function GET(request: NextRequest) {
 
 export async function POST(request: NextRequest) {
   try {
-    const body = await request.json();
-    const { title, content, category, image_url, user_id, userId, excerpt } = body;
-    const authorId = user_id || userId;
+    const userClient = await createServerSupabaseClient();
+    const { data: { user }, error: authErr } = await userClient.auth.getUser();
+    if (authErr || !user) {
+      return apiFailure('Unauthorized: please sign in to publish a story', 401);
+    }
 
-    if (!title || !content || !authorId) {
-      return apiFailure('title, content, and userId are required', 400);
+    const body = await request.json();
+    const { title, content, category, image_url, excerpt } = body;
+    const authorId = user.id;
+
+    if (!title || !content) {
+      return apiFailure('title and content are required', 400);
     }
 
     const titleViolation = checkContentViolation(title);

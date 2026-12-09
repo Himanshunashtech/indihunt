@@ -69,7 +69,7 @@ export async function GET(request: NextRequest) {
           return apiSuccessSecure(formatted, 200, PUBLIC_CACHE_HEADERS);
         }
       } else if (queryStr) {
-        const qClean = queryStr.replace(/^@/, '').toLowerCase().trim();
+        const qClean = queryStr.replace(/^@/, '').replace(/[%,()*\\]/g, ' ').toLowerCase().trim();
         const { data: searchProfiles, error } = await supabase
           .from('profiles')
           .select('id, username, full_name, avatar_url, headline, bio, location, website, github_url, twitter_url, linkedin_url, is_maker, karma_points, streak_count, followers_count, following_count, created_at')
@@ -121,15 +121,27 @@ export async function GET(request: NextRequest) {
 
 export async function PUT(request: NextRequest) {
   try {
+    const supabase = await createServerSupabaseClient();
+    const { data: { user }, error: authErr } = await supabase.auth.getUser();
+    if (authErr || !user) {
+      return apiFailure('Unauthorized', 401);
+    }
+
     const body = await request.json();
     const { userId, updates } = body;
 
-    if (!userId || !updates) {
-      return apiFailure('userId and updates are required', 400);
+    if (!updates) {
+      return apiFailure('updates are required', 400);
     }
 
-    const supabase = await createServerSupabaseClient();
-    
+    const targetUserId = userId || user.id;
+    if (targetUserId !== user.id) {
+      const { data: caller } = await supabase.from('profiles').select('role').eq('id', user.id).maybeSingle();
+      if (caller?.role !== 'admin') {
+        return apiFailure('Forbidden', 403);
+      }
+    }
+
     // Normalize updates for DB columns (handle website_url -> website)
     const cleanUpdates = { ...updates };
     if ('website_url' in cleanUpdates) {
@@ -138,11 +150,12 @@ export async function PUT(request: NextRequest) {
       }
       delete cleanUpdates.website_url;
     }
+    delete cleanUpdates.role;
 
     const { data: updatedProfile, error } = await supabase
       .from('profiles')
-      .upsert({ id: userId, ...cleanUpdates }, { onConflict: 'id' })
-      .select('*')
+      .upsert({ id: targetUserId, ...cleanUpdates }, { onConflict: 'id' })
+      .select(PROFILE_COLS)
       .single();
 
     if (error) {
@@ -151,11 +164,11 @@ export async function PUT(request: NextRequest) {
     }
 
     const formatted = formatProfile(updatedProfile);
-    invalidateCache(`profile:id:${userId}`);
-    if (formatted?.username) {
-      invalidateCache(`profile:username:${formatted.username}`);
-    }
-    invalidateCache('profiles:all');
+    await Promise.allSettled([
+      invalidateCache(`profile:id:${targetUserId}`),
+      formatted?.username ? invalidateCache(`profile:username:${formatted.username}`) : Promise.resolve(),
+      invalidateCache('profiles:all'),
+    ]);
 
     return apiSuccessSecure(formatted);
   } catch (error: any) {

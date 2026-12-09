@@ -5,8 +5,8 @@ import Link from "next/link";
 import Image from "next/image";
 import { CheckCircle2, ShieldCheck, Globe, ExternalLink } from "lucide-react";
 import { Github, Twitter, Linkedin } from "@/components/icons";
-import { Profile, supabase, toggleFollowUser, isFollowingUser } from "@/lib/supabase";
-import { useAppDispatch, setAuthModalOpen } from "@/lib/store";
+import { Profile, toggleFollowUser } from "@/lib/supabase";
+import { useAppDispatch, useAppSelector, setAuthModalOpen } from "@/lib/store";
 import { secureApiFetch } from "@/lib/api/client";
 
 interface UserHoverCardProps {
@@ -18,14 +18,20 @@ interface UserHoverCardProps {
 
 export function UserHoverCard({ user: propUser, userId, children, align = "left" }: UserHoverCardProps) {
   const dispatch = useAppDispatch();
+  const currentSessionUser = useAppSelector((state) => state.auth.user);
   const [profile, setProfile] = useState<Profile | null>(propUser || null);
   const [isOpen, setIsOpen] = useState(false);
   const [loadingProfile, setLoadingProfile] = useState(false);
-  const [currentSessionUser, setCurrentSessionUser] = useState<any>(null);
   const [isFollowing, setIsFollowing] = useState(false);
   const [followLoading, setFollowLoading] = useState(false);
   
   const timeoutRef = useRef<NodeJS.Timeout | null>(null);
+
+  useEffect(() => {
+    return () => {
+      if (timeoutRef.current) clearTimeout(timeoutRef.current);
+    };
+  }, []);
 
   // Synchronize propUser if updated externally
   useEffect(() => {
@@ -46,14 +52,7 @@ export function UserHoverCard({ user: propUser, userId, children, align = "left"
     async function fetchHoverData() {
       try {
         setLoadingProfile(true);
-        let sessUser = currentSessionUser;
-        if (!sessUser && supabase) {
-          const { data } = await supabase.auth.getSession();
-          sessUser = data.session?.user || null;
-          if (isMounted) setCurrentSessionUser(sessUser);
-        }
-
-        const viewerQuery = sessUser?.id ? `&viewerId=${sessUser.id}` : "";
+        const viewerQuery = currentSessionUser?.id ? `&viewerId=${currentSessionUser.id}` : "";
         const res = await secureApiFetch<any>(`/t/profiles/hover?userId=${targetId}${viewerQuery}`);
         
         if (res && res.success && res.data) {

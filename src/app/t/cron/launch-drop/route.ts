@@ -20,6 +20,12 @@ export const dynamic = "force-dynamic";
  * 4. Invalidate feed caches and broadcast live SSE drop event.
  */
 export async function POST(request: NextRequest) {
+  const cronSecret = process.env.CRON_SECRET;
+  const authHeader = request.headers.get("authorization") || "";
+  if (!cronSecret || authHeader !== `Bearer ${cronSecret}`) {
+    return apiFailure("Unauthorized", 401);
+  }
+
   const start = performance.now();
 
   try {

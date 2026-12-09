@@ -47,6 +47,7 @@ export default function MyProductsClient({
 } = {}) {
   const router = useRouter();
   const reduxUser = useAppSelector((state) => state.auth.user);
+  const authLoading = useAppSelector((state) => state.auth.loading);
   const [user, setUser] = useState<any>(reduxUser);
   const [products, setProducts] = useState<Product[]>(() => {
     if (typeof window !== 'undefined' && reduxUser?.id) {
@@ -61,17 +62,11 @@ export default function MyProductsClient({
   const [openDropdownId, setOpenDropdownId] = useState<string | null>(null);
 
   useEffect(() => {
+    if (authLoading) return;
     let isMounted = true;
 
     const initUserAndProducts = async () => {
       let currentUser = reduxUser;
-
-      if (!currentUser && supabase) {
-        try {
-          const { data: { session } } = await supabase.auth.getSession();
-          currentUser = session?.user || null;
-        } catch (e) {}
-      }
 
       if (!currentUser && typeof window !== 'undefined') {
         try {

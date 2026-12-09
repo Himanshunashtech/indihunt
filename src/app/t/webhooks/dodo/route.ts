@@ -6,8 +6,11 @@ import { apiSuccessSecure } from "@/lib/api/response";
 export const dynamic = 'force-dynamic';
 
 function getServiceDbClient() {
-  const url = process.env.NEXT_PUBLIC_SUPABASE_URL!;
-  const key = process.env.SUPABASE_SERVICE_ROLE_KEY || process.env.NEXT_PUBLIC_SUPABASE_ANON_KEY!;
+  const url = process.env.NEXT_PUBLIC_SUPABASE_URL;
+  const key = process.env.SUPABASE_SERVICE_ROLE_KEY;
+  if (!url || !key) {
+    throw new Error('Missing Supabase service role configuration');
+  }
   return createClient(url, key, { auth: { persistSession: false } });
 }
 
@@ -21,7 +24,7 @@ export async function HEAD() {
 
 function verifyDodoSignature(rawBody: string, headers: { id: string; signature: string; timestamp: string }, secret: string): boolean {
   try {
-    if (!secret) return true; // In dev if secret not configured
+    if (!secret) return false;
     if (!headers.id || !headers.signature || !headers.timestamp) return false;
 
     // Verify timestamp within 10 minutes (600s) to prevent replay attacks
@@ -70,24 +73,30 @@ export async function POST(req: Request) {
     const rawBody = await req.text();
     const DODO_WEBHOOK_SECRET = process.env.DODO_WEBHOOK_SECRET || process.env.DODO_WEBHOOK_KEY;
 
-    // Verify Webhook Signature if secret configured
-    if (DODO_WEBHOOK_SECRET) {
-      const webhookId = req.headers.get("webhook-id") || req.headers.get("x-webhook-id") || "";
-      const webhookSignature = req.headers.get("webhook-signature") || req.headers.get("x-webhook-signature") || "";
-      const webhookTimestamp = req.headers.get("webhook-timestamp") || req.headers.get("x-webhook-timestamp") || "";
+    // Fail-closed: require configured webhook secret and valid signature headers
+    if (!DODO_WEBHOOK_SECRET) {
+      console.error("DODO_WEBHOOK_SECRET is not configured.");
+      return NextResponse.json({ error: "Webhook verification not configured" }, { status: 401 });
+    }
 
-      if (webhookId && webhookSignature) {
-        const isValid = verifyDodoSignature(rawBody, {
-          id: webhookId,
-          signature: webhookSignature,
-          timestamp: webhookTimestamp
-        }, DODO_WEBHOOK_SECRET);
+    const webhookId = req.headers.get("webhook-id") || req.headers.get("x-webhook-id") || "";
+    const webhookSignature = req.headers.get("webhook-signature") || req.headers.get("x-webhook-signature") || "";
+    const webhookTimestamp = req.headers.get("webhook-timestamp") || req.headers.get("x-webhook-timestamp") || "";
 
-        if (!isValid) {
-          console.warn("Invalid Dodo webhook signature rejected.");
-          return NextResponse.json({ error: "Invalid webhook signature" }, { status: 401 });
-        }
-      }
+    if (!webhookId || !webhookSignature || !webhookTimestamp) {
+      console.warn("Missing Dodo webhook signature headers.");
+      return NextResponse.json({ error: "Missing webhook signature headers" }, { status: 401 });
+    }
+
+    const isValid = verifyDodoSignature(rawBody, {
+      id: webhookId,
+      signature: webhookSignature,
+      timestamp: webhookTimestamp
+    }, DODO_WEBHOOK_SECRET);
+
+    if (!isValid) {
+      console.warn("Invalid Dodo webhook signature rejected.");
+      return NextResponse.json({ error: "Invalid webhook signature" }, { status: 401 });
     }
 
     const body = JSON.parse(rawBody || "{}");

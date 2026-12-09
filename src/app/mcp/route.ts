@@ -134,14 +134,16 @@ async function handleToolCall(name: string, args: Record<string, any> = {}) {
     let q = supabase
       .from('products')
       .select(PRODUCT_COLS)
-      .or('is_deleted.is.null,is_deleted.eq.false')
+      .eq('is_deleted', false)
       .in('status', ['live', 'published'])
       .order('upvotes_count', { ascending: false })
       .limit(limit);
 
     if (queryStr) {
-      const safe = queryStr.replace(/[,%()]/g, ' ').trim();
-      q = q.or(`name.ilike.%${safe}%,tagline.ilike.%${safe}%`);
+      const safe = queryStr.replace(/[%,()*\\]/g, ' ').trim();
+      if (safe) {
+        q = q.or(`name.ilike.%${safe}%,tagline.ilike.%${safe}%`);
+      }
     }
     if (category && category.toLowerCase() !== 'all') {
       const matchedCat = Object.values(CATEGORY_REGISTRY).find(
@@ -175,7 +177,7 @@ async function handleToolCall(name: string, args: Record<string, any> = {}) {
     const query = supabase
       .from('products')
       .select('id,name,slug,tagline,description,website_url,tags,status,created_at,upvotes_count,comments_count,quality_score,featured,country,pricing_type,is_open_source,maker:profiles!maker_id(username,full_name,headline)')
-      .or('is_deleted.is.null,is_deleted.eq.false');
+      .eq('is_deleted', false);
 
     const { data: prod } = isUuid
       ? await query.eq('id', rawSlug).maybeSingle()
@@ -226,7 +228,7 @@ async function handleToolCall(name: string, args: Record<string, any> = {}) {
     let q = supabase
       .from('products')
       .select(PRODUCT_COLS)
-      .or('is_deleted.is.null,is_deleted.eq.false')
+      .eq('is_deleted', false)
       .in('status', ['live', 'published'])
       .order('upvotes_count', { ascending: false })
       .limit(limit);
@@ -254,7 +256,7 @@ async function handleToolCall(name: string, args: Record<string, any> = {}) {
     const { data: prod } = await supabase
       .from('products')
       .select('id, name, tags')
-      .or('is_deleted.is.null,is_deleted.eq.false')
+      .eq('is_deleted', false)
       .eq('slug', rawSlug)
       .limit(1)
       .maybeSingle();
@@ -265,7 +267,7 @@ async function handleToolCall(name: string, args: Record<string, any> = {}) {
     let q = supabase
       .from('products')
       .select(PRODUCT_COLS)
-      .or('is_deleted.is.null,is_deleted.eq.false')
+      .eq('is_deleted', false)
       .in('status', ['live', 'published'])
       .neq('id', prod.id)
       .order('upvotes_count', { ascending: false })

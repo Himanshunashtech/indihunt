@@ -40,9 +40,9 @@ function getGreeting() {
 async function UsersStats() {
   const supabase = await createServerSupabase();
   const [{ count: total }, { count: admins }, { count: makers }] = await Promise.all([
-    supabase.from("profiles").select("*", { count: "exact", head: true }),
-    supabase.from("profiles").select("*", { count: "exact", head: true }).eq("role", "admin"),
-    supabase.from("profiles").select("*", { count: "exact", head: true }).eq("is_maker", true),
+    supabase.from("profiles").select("id", { count: "estimated", head: true }),
+    supabase.from("profiles").select("id", { count: "exact", head: true }).eq("role", "admin"),
+    supabase.from("profiles").select("id", { count: "exact", head: true }).eq("is_maker", true),
   ]);
   return (
     <>
@@ -54,9 +54,9 @@ async function UsersStats() {
 async function ProductsStats() {
   const supabase = await createServerSupabase();
   const [{ count: total }, { count: featured }, { count: deleted }] = await Promise.all([
-    supabase.from("products").select("*", { count: "exact", head: true }),
-    supabase.from("products").select("*", { count: "exact", head: true }).eq("featured", true),
-    supabase.from("products").select("*", { count: "exact", head: true }).eq("is_deleted", true),
+    supabase.from("products").select("id", { count: "estimated", head: true }),
+    supabase.from("products").select("id", { count: "exact", head: true }).eq("featured", true),
+    supabase.from("products").select("id", { count: "exact", head: true }).eq("is_deleted", true),
   ]);
   return (
     <StatCard label="Total Products" value={total ?? 0} icon={Package} color="orange" sub={`${featured ?? 0} featured · ${deleted ?? 0} deleted`} />
@@ -75,10 +75,10 @@ async function TodayStats() {
     { count: commentsToday },
     { count: usersToday },
   ] = await Promise.all([
-    supabase.from("products").select("*", { count: "exact", head: true }).gte("created_at", todayISO),
-    supabase.from("upvotes").select("*", { count: "exact", head: true }).gte("created_at", todayISO),
-    supabase.from("comments").select("*", { count: "exact", head: true }).gte("created_at", todayISO),
-    supabase.from("profiles").select("*", { count: "exact", head: true }).gte("created_at", todayISO),
+    supabase.from("products").select("id", { count: "exact", head: true }).gte("created_at", todayISO),
+    supabase.from("upvotes").select("id", { count: "exact", head: true }).gte("created_at", todayISO),
+    supabase.from("comments").select("id", { count: "exact", head: true }).gte("created_at", todayISO),
+    supabase.from("profiles").select("id", { count: "exact", head: true }).gte("created_at", todayISO),
   ]);
 
   return (
@@ -94,9 +94,9 @@ async function TodayStats() {
 async function ReportsStats() {
   const supabase = await createServerSupabase();
   const [{ count: threadReps }, { count: prodReps }, { count: commentReps }] = await Promise.all([
-    supabase.from("thread_reports").select("*", { count: "exact", head: true }),
-    supabase.from("reports").select("*", { count: "exact", head: true }),
-    supabase.from("comment_reports").select("*", { count: "exact", head: true }),
+    supabase.from("thread_reports").select("id", { count: "estimated", head: true }),
+    supabase.from("reports").select("id", { count: "estimated", head: true }),
+    supabase.from("comment_reports").select("id", { count: "estimated", head: true }),
   ]);
   const total = (threadReps ?? 0) + (prodReps ?? 0) + (commentReps ?? 0);
   return (
@@ -107,13 +107,13 @@ async function ReportsStats() {
 
 async function AdsStats() {
   const supabase = await createServerSupabase();
-  const [{ count: active }, { data: budgetData }] = await Promise.all([
-    supabase.from("ad_campaigns").select("*", { count: "exact", head: true }).eq("status", "active"),
-    supabase.from("ad_campaigns").select("total_budget"),
-  ]);
-  const totalSpend = budgetData?.reduce((s, c) => s + (Number(c.total_budget) || 0), 0) ?? 0;
+  const { data: campaigns } = await supabase
+    .from("ad_campaigns")
+    .select("status, total_budget");
+  const active = campaigns?.filter((c) => c.status === "active").length ?? 0;
+  const totalSpend = campaigns?.reduce((s, c) => s + (Number(c.total_budget) || 0), 0) ?? 0;
   return (
-    <StatCard label="Active Ad Campaigns" value={active ?? 0} icon={Megaphone} color="purple"
+    <StatCard label="Active Ad Campaigns" value={active} icon={Megaphone} color="purple"
       sub={`$${totalSpend.toFixed(2)} total budget allocated`} />
   );
 }
@@ -122,12 +122,11 @@ async function AdsStats() {
 async function NeedsAttention() {
   const supabase = await createServerSupabase();
 
-  const [{ count: pendingReports }, { count: threadReports }, { count: productReports }, { count: commentReports }, { count: flaggedProducts }] = await Promise.all([
-    supabase.from("reports").select("*", { count: "exact", head: true }),
-    supabase.from("thread_reports").select("*", { count: "exact", head: true }),
-    supabase.from("reports").select("*", { count: "exact", head: true }),
-    supabase.from("comment_reports").select("*", { count: "exact", head: true }),
-    supabase.from("products").select("*", { count: "exact", head: true }).eq("vote_velocity_flag", true),
+  const [{ count: threadReports }, { count: productReports }, { count: commentReports }, { count: flaggedProducts }] = await Promise.all([
+    supabase.from("thread_reports").select("id", { count: "estimated", head: true }),
+    supabase.from("reports").select("id", { count: "estimated", head: true }),
+    supabase.from("comment_reports").select("id", { count: "estimated", head: true }),
+    supabase.from("products").select("id", { count: "exact", head: true }).eq("vote_velocity_flag", true),
   ]);
 
   const totalReports = (threadReports ?? 0) + (productReports ?? 0) + (commentReports ?? 0);

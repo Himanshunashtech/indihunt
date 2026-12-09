@@ -1,6 +1,7 @@
 import { NextRequest } from 'next/server';
 import { createServerSupabaseClient } from '@/lib/supabase/server';
-import { apiSuccessSecure, apiFailure } from '@/lib/api/response';
+import { getCachedData, setCachedData } from '@/lib/redis';
+import { apiSuccessSecure, apiFailure, PUBLIC_CACHE_HEADERS } from '@/lib/api/response';
 import { Product, Profile, Comment } from '@/types';
 
 export const dynamic = 'force-dynamic';
@@ -10,17 +11,25 @@ export async function GET(request: NextRequest) {
     const { searchParams } = new URL(request.url);
     const dateStr = searchParams.get('date');
 
+    const cacheKey = `launch_insights:${dateStr || 'today'}`;
+    const cached = await getCachedData<any>(cacheKey);
+    if (cached) {
+      return apiSuccessSecure(cached, 200, PUBLIC_CACHE_HEADERS);
+    }
+
     const supabase = await createServerSupabaseClient();
     const { data } = await supabase
       .from('products')
-      .select('*, maker:profiles!maker_id(*)')
-      .or('is_deleted.is.null,is_deleted.eq.false')
-      .order('upvotes_count', { ascending: false });
+      .select('id, name, tagline, logo_url, website_url, maker_id, upvotes_count, comments_count, status, scheduled_for, created_at, tags, maker:profiles!maker_id(id, username, full_name, avatar_url, headline, is_maker)')
+      .eq('is_deleted', false)
+      .neq('status', 'draft')
+      .order('upvotes_count', { ascending: false })
+      .limit(200);
 
     let activeProducts: Product[] = [];
     if (data) {
       const now = new Date();
-      activeProducts = (data as Product[]).filter(p => {
+      activeProducts = (data as unknown as Product[]).filter(p => {
         if (p.status === 'draft') return false;
         if (p.status === 'scheduled' && p.scheduled_for) {
           return new Date(p.scheduled_for) <= now;
@@ -174,15 +183,15 @@ export async function GET(request: NextRequest) {
       const activeProductIds = activeProducts.map(p => p.id);
       const { data: commentsData } = await supabase
         .from('comments')
-        .select('*, user:profiles(*)')
+        .select('id, body, created_at, user_id, product_id, upvotes_count, user:profiles(id, username, full_name, avatar_url, headline, is_maker)')
         .in('product_id', activeProductIds)
         .order('upvotes_count', { ascending: false })
         .limit(1);
 
       if (commentsData && commentsData.length > 0) {
         const c = commentsData[0];
-        topCommentObj = c as Comment;
-        topCommentUser = c.user as Profile;
+        topCommentObj = c as unknown as Comment;
+        topCommentUser = c.user as unknown as Profile;
         topCommentProduct = activeProducts.find(p => p.id === c.product_id) || activeProducts[0];
       }
     } catch {}
@@ -196,7 +205,7 @@ export async function GET(request: NextRequest) {
       upvotes_count: 0
     };
 
-    return apiSuccessSecure({
+    const responsePayload = {
       products: activeProducts,
       pointsTimeline,
       commentsTimeline,
@@ -221,7 +230,10 @@ export async function GET(request: NextRequest) {
         user: topCommentUser || mostPointsProduct.maker,
         product: topCommentProduct || mostPointsProduct
       }
-    });
+    };
+
+    await setCachedData(cacheKey, responsePayload, 180);
+    return apiSuccessSecure(responsePayload, 200, PUBLIC_CACHE_HEADERS);
   } catch (error: any) {
     return apiFailure(error?.message || 'Failed to fetch launch insights', 500);
   }
