@@ -1125,10 +1125,7 @@ export default function ChangelogPage() {
         {/* Hero */}
         <div className="relative space-y-4 py-6">
           <div className="absolute inset-0 bg-gradient-to-tr from-amber-500/8 to-orange-500/5 rounded-3xl blur-3xl -z-10" />
-          <div className="inline-flex items-center gap-1.5 px-3.5 py-1 rounded-full bg-orange-500/10 text-orange-500 text-xs font-medium uppercase tracking-wider">
-            <Sparkles className="w-3.5 h-3.5" />
-            <span>Release Notes</span>
-          </div>
+
           <h1 className="text-3xl md:text-4xl font-medium tracking-tight text-foreground/90 leading-tight">
             Product Changelog
           </h1>

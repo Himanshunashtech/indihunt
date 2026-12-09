@@ -12,9 +12,10 @@ const PROTOCOL_VERSION = '2025-03-26';
 const MCP_HEADERS = {
   'Content-Type': 'application/json',
   'Access-Control-Allow-Origin': '*',
-  'Access-Control-Allow-Methods': 'GET, POST, OPTIONS',
-  'Access-Control-Allow-Headers': 'Content-Type, Accept, Mcp-Session-Id, Authorization',
-  'Cache-Control': 'public, s-maxage=60, stale-while-revalidate=300',
+  'Access-Control-Allow-Methods': 'GET, POST, DELETE, OPTIONS',
+  'Access-Control-Allow-Headers': 'Content-Type, Accept, Mcp-Session-Id, MCP-Protocol-Version, Authorization',
+  'Access-Control-Expose-Headers': 'Mcp-Session-Id',
+  'Cache-Control': 'no-store',
 };
 
 const SERVER_INFO = {
@@ -290,7 +291,20 @@ export async function OPTIONS() {
   return new NextResponse(null, { status: 204, headers: MCP_HEADERS });
 }
 
-export async function GET() {
+export async function GET(request: NextRequest) {
+  const accept = request.headers.get('accept') || '';
+  // Per MCP Streamable HTTP spec (2025-03-26), if the client requests an SSE
+  // stream on GET and the server does not offer SSE, return 405 Method Not Allowed.
+  if (accept.includes('text/event-stream') && !accept.includes('application/json')) {
+    return new NextResponse(null, {
+      status: 405,
+      headers: {
+        ...MCP_HEADERS,
+        Allow: 'POST, OPTIONS',
+      },
+    });
+  }
+
   return NextResponse.json(
     {
       ...SERVER_INFO,
@@ -300,6 +314,10 @@ export async function GET() {
     },
     { status: 200, headers: MCP_HEADERS }
   );
+}
+
+export async function DELETE() {
+  return new NextResponse(null, { status: 204, headers: MCP_HEADERS });
 }
 
 export async function POST(request: NextRequest) {
@@ -314,6 +332,11 @@ export async function POST(request: NextRequest) {
   }
 
   const { id = null, method, params } = body || {};
+  const sessionId = request.headers.get('mcp-session-id') || `mcp_${crypto.randomUUID()}`;
+  const postHeaders = {
+    ...MCP_HEADERS,
+    'Mcp-Session-Id': sessionId,
+  };
 
   try {
     if (method === 'initialize') {
@@ -323,22 +346,43 @@ export async function POST(request: NextRequest) {
           id,
           result: {
             protocolVersion: PROTOCOL_VERSION,
-            capabilities: { tools: {} },
+            capabilities: {
+              tools: { listChanged: false },
+            },
             serverInfo: SERVER_INFO,
           },
         },
-        { status: 200, headers: MCP_HEADERS }
+        { status: 200, headers: postHeaders }
       );
     }
 
-    if (method === 'notifications/initialized' || method === 'ping') {
-      return NextResponse.json({ jsonrpc: '2.0', id, result: {} }, { status: 200, headers: MCP_HEADERS });
+    // JSON-RPC notifications (no id, or notifications/*) must return 202 Accepted with empty body per Streamable HTTP spec
+    if (typeof method === 'string' && method.startsWith('notifications/')) {
+      return new NextResponse(null, { status: 202, headers: postHeaders });
+    }
+
+    if (method === 'ping') {
+      return NextResponse.json({ jsonrpc: '2.0', id, result: {} }, { status: 200, headers: postHeaders });
     }
 
     if (method === 'tools/list') {
       return NextResponse.json(
         { jsonrpc: '2.0', id, result: { tools: TOOLS } },
-        { status: 200, headers: MCP_HEADERS }
+        { status: 200, headers: postHeaders }
+      );
+    }
+
+    if (method === 'resources/list') {
+      return NextResponse.json(
+        { jsonrpc: '2.0', id, result: { resources: [] } },
+        { status: 200, headers: postHeaders }
+      );
+    }
+
+    if (method === 'prompts/list') {
+      return NextResponse.json(
+        { jsonrpc: '2.0', id, result: { prompts: [] } },
+        { status: 200, headers: postHeaders }
       );
     }
 
@@ -354,18 +398,18 @@ export async function POST(request: NextRequest) {
             content: [{ type: 'text', text: JSON.stringify(resultData, null, 2) }],
           },
         },
-        { status: 200, headers: MCP_HEADERS }
+        { status: 200, headers: postHeaders }
       );
     }
 
     return NextResponse.json(
       { jsonrpc: '2.0', id, error: { code: -32601, message: `Method not found: ${method}` } },
-      { status: 404, headers: MCP_HEADERS }
+      { status: 404, headers: postHeaders }
     );
   } catch (err: any) {
     return NextResponse.json(
       { jsonrpc: '2.0', id, error: { code: -32603, message: err?.message || 'Internal error' } },
-      { status: 500, headers: MCP_HEADERS }
+      { status: 500, headers: postHeaders }
     );
   }
 }

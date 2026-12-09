@@ -70,7 +70,6 @@ export async function middleware(request: NextRequest) {
       );
     }
     const mcpResponse = NextResponse.next();
-    Object.entries(corsHeaders).forEach(([key, value]) => mcpResponse.headers.set(key, value));
     mcpResponse.headers.set('x-request-id', requestId);
     mcpResponse.headers.set('X-Frame-Options', 'DENY');
     mcpResponse.headers.set('X-Content-Type-Options', 'nosniff');

@@ -5446,6 +5446,40 @@ export function calculateCosineSimilarity(vecA: number[], vecB: number[]): numbe
 /**
  * Vector Search Engine across Products, Threads, and Users
  */
+const SEARCH_PREFIX_CACHE = new Map<
+  string,
+  {
+    products: Product[];
+    threads: Thread[];
+    users: Profile[];
+    complete: boolean;
+    ts: number;
+  }
+>();
+const SEARCH_CACHE_TTL_MS = 60_000;
+const SEARCH_FETCH_LIMIT = 80;
+
+function scoreLexicalMatch(
+  q: string,
+  primary: string,
+  secondary = '',
+  tertiary = ''
+): number {
+  const p = primary.toLowerCase().trim();
+  const s = secondary.toLowerCase();
+  const t = tertiary.toLowerCase();
+
+  if (p === q) return 1.0;
+  if (p.startsWith(q)) return 0.95;
+
+  const words = p.split(/[\s\-_.]+/);
+  if (words.some((w) => w.startsWith(q))) return 0.88;
+  if (p.includes(q)) return 0.80;
+  if (s.includes(q)) return 0.68;
+  if (t.includes(q)) return 0.55;
+  return 0;
+}
+
 export async function performVectorSearch(
   query: string,
   options?: { limit?: number; minSimilarity?: number }
@@ -5455,177 +5489,147 @@ export async function performVectorSearch(
     return { products: [], threads: [], users: [], all: [] };
   }
 
-  const queryVector = computeTextEmbeddingVector(q);
-
-  // 1. Fetch Candidate Products across DB API (with search param) + localStorage + cache
+  const now = Date.now();
   let candidateProducts: Product[] = [];
-  try {
-    const [searchRes, allRecent] = await Promise.all([
-      secureApiFetch<Product[]>(`/t/products?q=${encodeURIComponent(q)}&limit=100`),
-      getProducts(),
+  let candidateThreads: Thread[] = [];
+  let candidateProfiles: Profile[] = [];
+
+  // 1. Check exact cache or shorter-prefix cache (zero API calls when narrowing e.g. ca -> cal -> calo -> caloi)
+  let cachedHit: { products: Product[]; threads: Thread[]; users: Profile[] } | null = null;
+  for (let len = q.length; len >= 2; len--) {
+    const prefix = q.slice(0, len);
+    const entry = SEARCH_PREFIX_CACHE.get(prefix);
+    if (entry && now - entry.ts < SEARCH_CACHE_TTL_MS) {
+      if (len === q.length || entry.complete) {
+        cachedHit = entry;
+        break;
+      }
+    }
+  }
+
+  const qClean = q.replace(/^@/, "");
+
+  if (cachedHit) {
+    candidateProducts = cachedHit.products;
+    candidateThreads = cachedHit.threads;
+    candidateProfiles = cachedHit.users;
+  } else {
+    // 2. Fetch targeted search endpoints only (no full-table getProducts/getThreads/getAllUsersAdmin)
+    const [searchProdRes, searchThreadRes, searchProfileRes] = await Promise.all([
+      secureApiFetch<Product[]>(`/t/products?q=${encodeURIComponent(q)}&limit=${SEARCH_FETCH_LIMIT}`).catch(() => null),
+      secureApiFetch<Thread[]>(`/t/threads?q=${encodeURIComponent(q)}&limit=${SEARCH_FETCH_LIMIT}`).catch(() => null),
+      qClean
+        ? secureApiFetch<Profile[]>(`/t/profiles?q=${encodeURIComponent(qClean)}`).catch(() => null)
+        : Promise.resolve(null),
     ]);
 
-    const map = new Map<string, Product>();
-    if (searchRes && searchRes.success && Array.isArray(searchRes.data)) {
-      searchRes.data.forEach(p => map.set(p.id, p));
+    const prodMap = new Map<string, Product>();
+    if (searchProdRes?.success && Array.isArray(searchProdRes.data)) {
+      searchProdRes.data.forEach((p) => prodMap.set(p.id, p));
     }
-    if (Array.isArray(allRecent)) {
-      allRecent.forEach(p => {
-        if (!map.has(p.id)) map.set(p.id, p);
-      });
-    }
-    if (typeof window !== 'undefined') {
+    if (typeof window !== 'undefined' && prodMap.size === 0 && !searchProdRes?.success) {
       try {
         const raw = localStorage.getItem('indihunt_products');
         if (raw) {
-          const localProds: Product[] = JSON.parse(raw);
-          localProds.forEach(p => {
-            if (!map.has(p.id)) map.set(p.id, p);
-          });
+          (JSON.parse(raw) as Product[]).forEach((p) => prodMap.set(p.id, p));
         }
       } catch { }
     }
-    candidateProducts = Array.from(map.values()).filter(p => !p.is_deleted);
-  } catch {
-    candidateProducts = await getProducts();
-  }
+    candidateProducts = Array.from(prodMap.values()).filter((p) => !p.is_deleted);
 
-  // 2. Fetch Candidate Threads across DB API + localStorage
-  let candidateThreads: Thread[] = [];
-  try {
-    const [searchThreadsRes, allRecentThreads] = await Promise.all([
-      secureApiFetch<Thread[]>(`/t/threads?q=${encodeURIComponent(q)}&limit=100`),
-      getThreads(),
-    ]);
-
-    const map = new Map<string, Thread>();
-    if (searchThreadsRes && searchThreadsRes.success && Array.isArray(searchThreadsRes.data)) {
-      searchThreadsRes.data.forEach(t => map.set(t.id, t));
+    const threadMap = new Map<string, Thread>();
+    if (searchThreadRes?.success && Array.isArray(searchThreadRes.data)) {
+      searchThreadRes.data.forEach((t) => threadMap.set(t.id, t));
     }
-    if (Array.isArray(allRecentThreads)) {
-      allRecentThreads.forEach(t => {
-        if (!map.has(t.id)) map.set(t.id, t);
-      });
-    }
-    if (typeof window !== 'undefined') {
+    if (typeof window !== 'undefined' && threadMap.size === 0 && !searchThreadRes?.success) {
       try {
         const raw = localStorage.getItem('indihunt_threads');
         if (raw) {
-          const localThreads: Thread[] = JSON.parse(raw);
-          localThreads.forEach(t => {
-            if (!map.has(t.id)) map.set(t.id, t);
-          });
+          (JSON.parse(raw) as Thread[]).forEach((t) => threadMap.set(t.id, t));
         }
       } catch { }
     }
-    candidateThreads = Array.from(map.values());
-  } catch {
-    candidateThreads = await getThreads();
+    candidateThreads = Array.from(threadMap.values());
+
+    if (searchProfileRes?.success && Array.isArray(searchProfileRes.data)) {
+      candidateProfiles = searchProfileRes.data;
+    }
+
+    const isComplete =
+      candidateProducts.length < SEARCH_FETCH_LIMIT &&
+      candidateThreads.length < SEARCH_FETCH_LIMIT &&
+      candidateProfiles.length < 50;
+
+    if (SEARCH_PREFIX_CACHE.size >= 50) {
+      const oldestKey = SEARCH_PREFIX_CACHE.keys().next().value;
+      if (oldestKey !== undefined) SEARCH_PREFIX_CACHE.delete(oldestKey);
+    }
+    SEARCH_PREFIX_CACHE.set(q, {
+      products: candidateProducts,
+      threads: candidateThreads,
+      users: candidateProfiles,
+      complete: isComplete,
+      ts: now,
+    });
   }
 
-  // 3. Fetch Candidate Profiles across DB API + Admin users
-  const qClean = q.replace(/^@/, "");
-  let candidateProfiles: Profile[] = [];
-  try {
-    const [searchProfilesRes, allAdminProfiles] = await Promise.all([
-      secureApiFetch<Profile[]>(`/t/profiles?q=${encodeURIComponent(qClean)}`),
-      getAllUsersAdmin(),
-    ]);
-
-    const map = new Map<string, Profile>();
-    if (searchProfilesRes && searchProfilesRes.success && Array.isArray(searchProfilesRes.data)) {
-      searchProfilesRes.data.forEach(u => map.set(u.id, u));
-    }
-    if (Array.isArray(allAdminProfiles)) {
-      allAdminProfiles.forEach(u => {
-        if (!map.has(u.id)) map.set(u.id, u);
-      });
-    }
-    candidateProfiles = Array.from(map.values());
-  } catch {
-    candidateProfiles = await getAllUsersAdmin();
-  }
-
-  // 1. Vector match products
+  // 3. Deterministic 4-tier lexical prefix ranking (excludes non-matching items)
   const productResults: VectorSearchResult<Product>[] = candidateProducts
     .map((p) => {
-      const textToEmbed = `${p.name} ${p.tagline} ${p.description || ""} ${(p.tags || []).join(" ")}`;
-      const itemVector = computeTextEmbeddingVector(textToEmbed);
-      let vectorScore = calculateCosineSimilarity(queryVector, itemVector);
-
-      // Lexical exact / prefix / substring boost
-      const nameLower = (p.name || '').toLowerCase();
-      const taglineLower = (p.tagline || '').toLowerCase();
-      const descLower = (p.description || '').toLowerCase();
-      if (nameLower === q) vectorScore = 1.0;
-      else if (nameLower.startsWith(q)) vectorScore = Math.max(vectorScore, 0.95);
-      else if (nameLower.includes(q)) vectorScore = Math.max(vectorScore, 0.85 + (q.length / nameLower.length) * 0.15);
-      else if (taglineLower.includes(q)) vectorScore = Math.max(vectorScore, 0.75);
-      else if ((p.tags || []).some(t => t.toLowerCase().includes(q))) vectorScore = Math.max(vectorScore, 0.70);
-      else if (descLower.includes(q)) vectorScore = Math.max(vectorScore, 0.60);
-
+      const score = scoreLexicalMatch(
+        q,
+        p.name || '',
+        `${p.tagline || ''} ${p.category || ''}`,
+        `${(p.tags || []).join(' ')} ${p.description || ''}`
+      );
       return {
         item: p,
         type: "product" as const,
-        vectorScore: Math.round(vectorScore * 100) / 100,
+        vectorScore: score,
       };
     })
-    .filter((res) => res.vectorScore > (options?.minSimilarity || 0.15))
-    .sort((a, b) => b.vectorScore - a.vectorScore);
+    .filter((res) => res.vectorScore > 0)
+    .sort((a, b) => {
+      if (b.vectorScore !== a.vectorScore) return b.vectorScore - a.vectorScore;
+      const voteDiff = (b.item.upvotes_count || 0) - (a.item.upvotes_count || 0);
+      if (voteDiff !== 0) return voteDiff;
+      return (a.item.name || '').localeCompare(b.item.name || '');
+    });
 
-  // 2. Vector match threads
   const threadResults: VectorSearchResult<Thread>[] = candidateThreads
     .map((t) => {
-      const textToEmbed = `${t.title} ${t.body} ${t.category || ""}`;
-      const itemVector = computeTextEmbeddingVector(textToEmbed);
-      let vectorScore = calculateCosineSimilarity(queryVector, itemVector);
-
-      const titleLower = (t.title || '').toLowerCase();
-      if (titleLower === q) vectorScore = 1.0;
-      else if (titleLower.startsWith(q)) vectorScore = Math.max(vectorScore, 0.95);
-      else if (titleLower.includes(q)) vectorScore = Math.max(vectorScore, 0.85);
-      else if ((t.body || '').toLowerCase().includes(q)) vectorScore = Math.max(vectorScore, 0.65);
-
+      const score = scoreLexicalMatch(q, t.title || '', t.category || '', t.body || '');
       return {
         item: t,
         type: "thread" as const,
-        vectorScore: Math.round(vectorScore * 100) / 100,
+        vectorScore: score,
       };
     })
-    .filter((res) => res.vectorScore > (options?.minSimilarity || 0.15))
-    .sort((a, b) => b.vectorScore - a.vectorScore);
+    .filter((res) => res.vectorScore > 0)
+    .sort((a, b) => {
+      if (b.vectorScore !== a.vectorScore) return b.vectorScore - a.vectorScore;
+      return (b.item.upvotes_count || 0) - (a.item.upvotes_count || 0);
+    });
 
-  // 3. Vector match users
   const userResults: VectorSearchResult<Profile>[] = candidateProfiles
     .map((u) => {
-      const fullName = u.full_name || "";
-      const username = u.username || "";
-      const bio = u.bio || "";
-      const headline = u.headline || "";
-      const role = u.role || "";
-      const twitter = u.twitter_url || "";
-      const github = u.github_url || "";
-      const textToEmbed = `${fullName} ${username} ${bio} ${headline} ${role} ${twitter} ${github}`;
-      const itemVector = computeTextEmbeddingVector(textToEmbed);
-      let vectorScore = calculateCosineSimilarity(queryVector, itemVector);
-
-      const userLower = username.toLowerCase();
-      const nameLower = fullName.toLowerCase();
-      if (userLower === qClean || nameLower === qClean) vectorScore = 1.0;
-      else if (userLower.startsWith(qClean) || nameLower.startsWith(qClean)) vectorScore = Math.max(vectorScore, 0.95);
-      else if (userLower.includes(qClean) || nameLower.includes(qClean)) vectorScore = Math.max(vectorScore, 0.85);
-      else if (bio.toLowerCase().includes(qClean) || headline.toLowerCase().includes(qClean) || role.toLowerCase().includes(qClean)) vectorScore = Math.max(vectorScore, 0.65);
-
+      const usernameScore = scoreLexicalMatch(qClean, u.username || '');
+      const nameScore = scoreLexicalMatch(
+        qClean,
+        u.full_name || '',
+        `${u.headline || ''} ${u.bio || ''}`,
+        `${u.role || ''} ${u.twitter_url || ''} ${u.github_url || ''}`
+      );
+      const score = Math.max(usernameScore, nameScore);
       return {
         item: u,
         type: "user" as const,
-        vectorScore: Math.round(vectorScore * 100) / 100,
+        vectorScore: score,
       };
     })
-    .filter((res) => res.vectorScore > (options?.minSimilarity || 0.15))
+    .filter((res) => res.vectorScore > 0)
     .sort((a, b) => b.vectorScore - a.vectorScore);
 
-  // 4. Combined ALL results sorted by vector score
   const allResults: VectorSearchResult<Product | Thread | Profile>[] = [
     ...productResults,
     ...threadResults,

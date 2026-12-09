@@ -85,7 +85,7 @@ export default function BigSearchModal({
       } finally {
         if (isCurrent) setIsSearching(false);
       }
-    }, 150);
+    }, 280);
 
     return () => {
       isCurrent = false;

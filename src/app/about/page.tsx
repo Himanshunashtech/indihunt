@@ -5,6 +5,7 @@ import React, { useState, useEffect } from "react";
 import Link from "next/link";
 import Image from "next/image";
 import Navbar from "@/components/Navbar";
+import { secureApiFetch } from "@/lib/api/client";
 import {
   ArrowLeft,
   Rocket,
@@ -86,40 +87,46 @@ export default function AboutPage() {
     citiesCount: number;
     isLoaded: boolean;
   }>({
-    productsCount: 10000,
-    activeMakers: 50000,
-    monthlyVisitors: 500000,
-    citiesCount: 120,
+    productsCount: 0,
+    activeMakers: 0,
+    monthlyVisitors: 0,
+    citiesCount: 0,
     isLoaded: false,
   });
 
   useEffect(() => {
-    fetch('/t/stats/pulse')
-      .then((res) => res.json())
-      .then((resData) => {
-        const data = resData.data || resData;
-        setPulseData({
-          productsCount: data.productsCount || 10000,
-          activeMakers: data.activeMakers || 50000,
-          monthlyVisitors: data.monthlyVisitors || 500000,
-          citiesCount: data.citiesCount || 120,
-          isLoaded: true,
-        });
+    secureApiFetch<{
+      productsCount?: number;
+      activeMakers?: number;
+      monthlyVisitors?: number;
+      citiesCount?: number;
+    }>('/t/stats/pulse')
+      .then((res) => {
+        const data = res?.data;
+        if (res?.success && data) {
+          setPulseData({
+            productsCount: Number(data.productsCount ?? 0),
+            activeMakers: Number(data.activeMakers ?? 0),
+            monthlyVisitors: Number(data.monthlyVisitors ?? 0),
+            citiesCount: Number(data.citiesCount ?? 0),
+            isLoaded: true,
+          });
+        }
       })
       .catch(() => {});
   }, []);
 
   const formatVisitors = (num: number) => {
     if (num >= 1000000) return `${(num / 1000000).toFixed(1).replace(/\.0$/, '')}M+`;
-    if (num >= 1000) return `${Math.round(num / 1000)}k+`;
-    return `${num.toLocaleString()}+`;
+    if (num >= 1000) return `${(num / 1000).toFixed(1).replace(/\.0$/, '')}k+`;
+    return num.toLocaleString();
   };
 
   const dynamicStats = [
-    { value: `${pulseData.productsCount.toLocaleString()}+`, label: "Products Tracked & Launched" },
-    { value: `${pulseData.activeMakers.toLocaleString()}+`, label: "Community & Network Reach" },
-    { value: formatVisitors(pulseData.monthlyVisitors), label: "Monthly Discovery Views" },
-    { value: `${pulseData.citiesCount.toLocaleString()}+`, label: "Cities & Tech Hubs" },
+    { value: pulseData.isLoaded ? pulseData.productsCount.toLocaleString() : "—", label: "Products Tracked & Launched" },
+    { value: pulseData.isLoaded ? pulseData.activeMakers.toLocaleString() : "—", label: "Community & Network Reach" },
+    { value: pulseData.isLoaded ? formatVisitors(pulseData.monthlyVisitors) : "—", label: "Total Product Discovery Views" },
+    { value: pulseData.isLoaded ? pulseData.citiesCount.toLocaleString() : "—", label: "Cities & Tech Hubs" },
   ];
 
   return (
