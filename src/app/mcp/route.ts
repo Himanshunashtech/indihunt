@@ -1,10 +1,21 @@
 import { NextRequest, NextResponse } from 'next/server';
-import { createServerSupabaseClient } from '@/lib/supabase/server';
-import { getProductSlug } from '@/lib/supabase';
 import { CATEGORY_REGISTRY } from '@/lib/categoryMatcher';
-import { getCachedData, setCachedData } from '@/lib/redis';
 
 export const dynamic = 'force-dynamic';
+
+function toProductSlug(name: string): string {
+  return (name || '')
+    .toLowerCase()
+    .trim()
+    .replace(/['’‘]/g, '')
+    .replace(/&amp;/g, 'and')
+    .replace(/(&quot;|")/g, '')
+    .replace(/&#[0-9]+;/g, '')
+    .replace(/&[a-z]+;/gi, '')
+    .replace(/[^\w\s-]/g, '')
+    .replace(/[\s_-]+/g, '-')
+    .replace(/^-+|-+$/g, '');
+}
 
 const SITE_URL = 'https://indihunt.in';
 const PROTOCOL_VERSION = '2025-03-26';
@@ -84,7 +95,7 @@ const TOOLS = [
 ];
 
 function formatProductSummary(p: any) {
-  const slug = p.slug || getProductSlug(p.name || '');
+  const slug = p.slug || toProductSlug(p.name || '');
   return {
     id: p.id,
     name: p.name,
@@ -109,7 +120,6 @@ function formatProductSummary(p: any) {
 }
 
 async function handleToolCall(name: string, args: Record<string, any> = {}) {
-  const supabase = await createServerSupabaseClient();
   const PRODUCT_COLS = 'id,name,slug,tagline,website_url,tags,status,created_at,upvotes_count,comments_count,featured,country,pricing_type,is_open_source,maker:profiles!maker_id(username,full_name)';
 
   if (name === 'list_categories') {
@@ -121,6 +131,12 @@ async function handleToolCall(name: string, args: Record<string, any> = {}) {
     }));
     return { categories, total: categories.length };
   }
+
+  const [{ createServerSupabaseClient }, { getCachedData, setCachedData }] = await Promise.all([
+    import('@/lib/supabase/server'),
+    import('@/lib/redis'),
+  ]);
+  const supabase = await createServerSupabaseClient();
 
   if (name === 'search_products') {
     const queryStr = String(args.query || '').trim();
@@ -195,7 +211,7 @@ async function handleToolCall(name: string, args: Record<string, any> = {}) {
       .order('created_at', { ascending: false })
       .limit(5);
 
-    const slug = (prod as any).slug || getProductSlug(prod.name);
+    const slug = (prod as any).slug || toProductSlug(prod.name);
     const result = {
       ...formatProductSummary(prod),
       description: prod.description,
