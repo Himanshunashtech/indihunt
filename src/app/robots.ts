@@ -54,7 +54,14 @@ export default function robots(): MetadataRoute.Robots {
           "Bytespider",
           "CCBot",
           "meta-webindexer",
-          "meta-externalagent"
+          "meta-externalagent",
+          "AhrefsBot",
+          "AhrefsSiteAudit",
+          "SemrushBot",
+          "MJ12bot",
+          "DotBot",
+          "Epochal-Search",
+          "PetalBot"
         ],
         disallow: "/",
       },

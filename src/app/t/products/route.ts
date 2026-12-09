@@ -92,17 +92,21 @@ export async function GET(request: NextRequest) {
       // If authenticated user requested feed, augment with cached user upvotes
       const upvotesKey = `upvotes:user:${userId}`;
       let upvoteIds = await getCachedData<string[]>(upvotesKey);
-      if (!upvoteIds) {
+      let set: Set<string>;
+      if (upvoteIds) {
+        set = new Set(upvoteIds);
+      } else if (products.length > 0) {
         const supabase = await createServerSupabaseClient();
+        const productIds = products.map((p: any) => p.id).filter(Boolean);
         const { data: upvotes } = await supabase
           .from('upvotes')
           .select('product_id')
           .eq('user_id', userId)
-          .limit(2000);
-        upvoteIds = (upvotes || []).map((u: any) => u.product_id);
-        await setCachedData(upvotesKey, upvoteIds, 30);
+          .in('product_id', productIds);
+        set = new Set((upvotes || []).map((u: any) => u.product_id));
+      } else {
+        set = new Set();
       }
-      const set = new Set(upvoteIds);
       const userProducts = products.map((p: any) => ({ ...p, has_upvoted: set.has(p.id) }));
       return apiSuccessSecure(userProducts, 200);
     }

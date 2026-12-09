@@ -173,28 +173,25 @@ function AuthInitializer({ children, initialUser }: { children: React.ReactNode;
       streakUpdated.current = false;
       return;
     }
+    if (streakUpdated.current) return;
 
-    let elapsed = 0;
-    const interval = setInterval(() => {
-      elapsed += 1;
-      if (elapsed >= 60 && !streakUpdated.current) {
-        streakUpdated.current = true;
-        updateUserStreak(currentUser.id)
-          .then(async () => {
-            fetch(`/t/profiles?userId=${currentUser.id}`)
-              .then(res => res.json())
-              .then(resData => {
-                const profile = resData?.data || resData?.profile;
-                if (profile) dispatch(setProfile(profile));
-              });
-          })
-          .catch((err) => {
-            console.error("Failed to update user streak dynamically:", err);
-          });
-      }
-    }, 1000);
+    const timer = setTimeout(() => {
+      streakUpdated.current = true;
+      updateUserStreak(currentUser.id)
+        .then(async () => {
+          fetch(`/t/profiles?userId=${currentUser.id}`)
+            .then(res => res.json())
+            .then(resData => {
+              const profile = resData?.data || resData?.profile;
+              if (profile) dispatch(setProfile(profile));
+            });
+        })
+        .catch((err) => {
+          console.error("Failed to update user streak dynamically:", err);
+        });
+    }, 60000);
 
-    return () => clearInterval(interval);
+    return () => clearTimeout(timer);
   }, [currentUser, dispatch]);
 
   // Register Service Worker for PWA (Production only; auto-clean in dev to prevent stale chunk caching)

@@ -109,18 +109,19 @@ export async function GET(request: NextRequest, { params }: { params: Promise<{ 
     let hasUpvoted = false;
     if (userId) {
       const upvotesKey = `upvotes:user:${userId}`;
-      let upvoteIds = await getCachedData<string[]>(upvotesKey);
-      if (!upvoteIds) {
+      const upvoteIds = await getCachedData<string[]>(upvotesKey);
+      if (upvoteIds) {
+        hasUpvoted = new Set(upvoteIds).has(product.id);
+      } else {
         const supabase = await createServerSupabaseClient();
-        const { data: upvotes } = await supabase
+        const { data: upvoteRow } = await supabase
           .from('upvotes')
           .select('product_id')
           .eq('user_id', userId)
-          .limit(2000);
-        upvoteIds = (upvotes || []).map((u: any) => u.product_id);
-        await setCachedData(upvotesKey, upvoteIds, 30);
+          .eq('product_id', product.id)
+          .maybeSingle();
+        hasUpvoted = Boolean(upvoteRow);
       }
-      hasUpvoted = new Set(upvoteIds).has(product.id);
     }
 
     return apiSuccessSecure({ ...product, has_upvoted: hasUpvoted }, 200, userId ? undefined : PUBLIC_CACHE_HEADERS);

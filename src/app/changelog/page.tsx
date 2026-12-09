@@ -72,6 +72,21 @@ interface ChangelogItem {
 
 const CHANGELOG: ChangelogItem[] = [
   {
+    version: "v8.14.0",
+    date: "December 2026",
+    title: "Automatic Product Slug Redirects & Help Center Email Fix",
+    summary: "Added automatic previous_slugs history tracking (Migration 113) so renaming a product in My Products → Settings preserves old launch URLs with a permanent 308 redirect to the new slug (e.g. /products/vgift → /products/vgiftus). Also fixed the Help Center support email typo from support@indihunt.co to support@indihunt.in.",
+    icon: ShieldCheck,
+    iconColor: "text-emerald-400",
+    iconBg: "bg-emerald-500/10",
+    tags: ["Bugfix", "Database", "Launches"],
+    features: [
+      { icon: CheckCircle, text: "Automatic Slug History Trigger (Migration 113): Tracks previous_slugs on public.products whenever a product is renamed and issues HTTP 308 permanent redirects from old launch URLs." },
+      { icon: CheckCircle, text: "Help Center Email Fix: Updated all Help Center Email Support links and bot responses to support@indihunt.in." },
+    ],
+    highlight: true,
+  },
+  {
     version: "v8.13.0",
     date: "December 2026",
     title: "IndiHunt Remote MCP Server (Model Context Protocol)",

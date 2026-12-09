@@ -417,9 +417,9 @@ function IndiBot({ onClose }: { onClose: () => void }) {
 
     if (value === "contact") {
       addBotMessage(
-        "You can reach us at **support@indihunt.co** or ask the community on the discussions page. We typically respond within 24 hours on weekdays.",
+        "You can reach us at **support@indihunt.in** or ask the community on the discussions page. We typically respond within 24 hours on weekdays.",
         [
-          { label: "✉️ Email Support", value: "mailto:support@indihunt.co", variant: "primary" },
+          { label: "✉️ Email Support", value: "mailto:support@indihunt.in", variant: "primary" },
           { label: "← Back to Menu", value: "menu", variant: "secondary" },
         ]
       );
@@ -634,7 +634,7 @@ function IndiBot({ onClose }: { onClose: () => void }) {
         );
       } else {
         addBotMessage(
-          "❌ Something went wrong while scheduling the deletion. Please try again or contact support at support@indihunt.co.",
+          "❌ Something went wrong while scheduling the deletion. Please try again or contact support at support@indihunt.in.",
           [{ label: "← Main Menu", value: "menu", variant: "secondary" }]
         );
       }
@@ -654,7 +654,7 @@ function IndiBot({ onClose }: { onClose: () => void }) {
           [{ label: "← Main Menu", value: "menu", variant: "secondary" }]
         );
       } else {
-        addBotMessage("❌ Couldn't cancel the deletion. Please contact support@indihunt.co", [
+        addBotMessage("❌ Couldn't cancel the deletion. Please contact support@indihunt.in", [
           { label: "← Main Menu", value: "menu", variant: "secondary" },
         ]);
       }
@@ -1106,7 +1106,7 @@ export default function HelpCenterPage() {
               <span>Chat with IndiBot</span>
             </button>
             <a
-              href="mailto:support@indihunt.co"
+              href="mailto:support@indihunt.in"
               className="px-6 py-3 rounded-xl bg-muted hover:bg-muted/80 text-foreground border border-border font-semibold text-xs transition-colors inline-flex items-center gap-2"
             >
               <Mail className="w-4 h-4 text-orange-500" />

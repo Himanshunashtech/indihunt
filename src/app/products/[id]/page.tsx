@@ -1,4 +1,4 @@
-import { notFound, redirect, RedirectType } from "next/navigation";
+import { notFound, permanentRedirect } from "next/navigation";
 import {
   getProductSlug,
   getProductRankServerDirect,
@@ -24,7 +24,7 @@ export default async function ProductDetailPage({ params }: PageProps) {
 
   const slug = getProductSlug(product.name);
   if (slug && id.toLowerCase() !== slug.toLowerCase()) {
-    redirect(`/products/${slug}`, RedirectType.replace);
+    permanentRedirect(`/products/${slug}`);
   }
 
   // 2. Compute rank & similar products server-side using small targeted cohort query (NO 300 products!)

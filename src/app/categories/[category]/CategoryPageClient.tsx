@@ -199,23 +199,10 @@ export default function CategoryPageClient({
     }
   };
 
-  // Sync auth state from Redux and Supabase
+  // Sync auth state from centralized Redux store (providers.tsx)
   useEffect(() => {
-    if (reduxUser) {
-      setCurrentUser(reduxUser);
-    }
+    setCurrentUser(reduxUser ?? null);
   }, [reduxUser]);
-
-  useEffect(() => {
-    if (!supabase) return;
-    supabase.auth.getSession().then(({ data: { session } }) => {
-      setCurrentUser(session?.user ?? null);
-    });
-    const { data: { subscription } } = supabase.auth.onAuthStateChange((_event, session) => {
-      setCurrentUser(session?.user ?? null);
-    });
-    return () => subscription.unsubscribe();
-  }, []);
 
   // Sync upvoted product colors when user logs in or auth state resolves
   useEffect(() => {

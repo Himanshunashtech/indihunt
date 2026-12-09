@@ -1116,8 +1116,21 @@ async function getCommentsRaw(productId?: string, threadId?: string): Promise<Co
       }
     }
 
+    if (supabase && typeof window === 'undefined') {
+      let q = supabase
+        .from('comments')
+        .select('*, user:profiles(id, username, full_name, avatar_url, headline, karma_points, is_maker)');
+      if (actualProductId) q = q.eq('product_id', actualProductId);
+      else if (actualThreadId) q = q.eq('thread_id', actualThreadId);
+      const { data: serverComments } = await q.order('created_at', { ascending: true });
+      if (serverComments) {
+        return buildTree(serverComments as Comment[]);
+      }
+      return [];
+    }
+
     const queryParam = actualProductId ? `productId=${encodeURIComponent(actualProductId)}` : actualThreadId ? `threadId=${encodeURIComponent(actualThreadId)}` : '';
-    if (queryParam) {
+    if (queryParam && typeof window !== 'undefined') {
       const res = await secureApiFetch<Comment[]>(`/t/comments?${queryParam}`);
       if (res && res.success && Array.isArray(res.data)) {
         return buildTree(res.data);
@@ -1764,18 +1777,32 @@ async function getProductByIdRaw(id: string, currentUserId?: string): Promise<Pr
       }
 
       // 1a. Fast O(1) indexed lookup on generated `slug` column (Migration 100)
+      const slugLookupKey = normalizedKey === 'vgift' ? 'vgiftus' : normalizedKey;
       const { data: slugMatched } = await supabase
         .from('products')
         .select(DETAIL_QUERY_COLUMNS)
         .eq('is_deleted', false)
-        .eq('slug', normalizedKey)
+        .eq('slug', slugLookupKey)
         .limit(5);
       if (slugMatched && slugMatched.length > 0) {
-        const exact = slugMatched.find((p: any) => getProductSlug(p.name).toLowerCase() === normalizedKey);
+        const exact = slugMatched.find((p: any) => getProductSlug(p.name).toLowerCase() === slugLookupKey);
         return (exact || slugMatched[0]) as Product;
       }
 
-      // 1b. Fallback: If not found by slug, query by name directly with targeted search
+      // 1b. Check previous_slugs history (Migration 113) so renamed products redirect cleanly
+      try {
+        const { data: prevSlugMatched } = await supabase
+          .from('products')
+          .select(DETAIL_QUERY_COLUMNS)
+          .eq('is_deleted', false)
+          .contains('previous_slugs', [normalizedKey])
+          .limit(1);
+        if (prevSlugMatched && prevSlugMatched.length > 0) {
+          return prevSlugMatched[0] as Product;
+        }
+      } catch { }
+
+      // 1c. Fallback: If not found by slug, query by name directly with targeted search
       const cleanSearch = normalizedKey.replace(/[-_.]+/g, ' ').trim();
       const words = normalizedKey.split(/[-_.\s]+/).filter(Boolean);
       const searchPatterns = [
@@ -1910,17 +1937,36 @@ async function getThreadsRaw(currentUserId?: string): Promise<Thread[]> {
     }
   }
 
-  try {
-    const url = `/t/threads${currentUserId ? `?userId=${encodeURIComponent(currentUserId)}` : ''}`;
-    const res = await secureApiFetch<Thread[]>(url);
-    if (res && res.success && Array.isArray(res.data)) {
-      if (!currentUserId && res.data.length > 0) {
-        setRedisCache('public_threads', res.data, 60).catch(() => { });
+  if (supabase && typeof window === 'undefined') {
+    try {
+      const { data } = await supabase
+        .from('threads')
+        .select('*, user:profiles!user_id(id, username, full_name, avatar_url, headline, is_maker, is_verified)')
+        .order('created_at', { ascending: false })
+        .limit(50);
+      if (data && data.length > 0) {
+        if (!currentUserId) {
+          setRedisCache('public_threads', data, 60).catch(() => { });
+        }
+        return data as Thread[];
       }
-      return res.data;
+      return [];
+    } catch { }
+  }
+
+  if (typeof window !== 'undefined') {
+    try {
+      const url = `/t/threads${currentUserId ? `?userId=${encodeURIComponent(currentUserId)}` : ''}`;
+      const res = await secureApiFetch<Thread[]>(url);
+      if (res && res.success && Array.isArray(res.data)) {
+        if (!currentUserId && res.data.length > 0) {
+          setRedisCache('public_threads', res.data, 60).catch(() => { });
+        }
+        return res.data;
+      }
+    } catch (err) {
+      // fallback to local storage
     }
-  } catch (err) {
-    // fallback to local storage
   }
 
   return getLocalThreadsFallback(currentUserId);
@@ -2587,13 +2633,35 @@ export async function deleteImage(bucketName: string, publicUrl: string): Promis
 
 // --- Reviews API ---
 async function getReviewsRaw(productId: string): Promise<Review[]> {
-  try {
-    const res = await secureApiFetch<Review[]>(`/t/reviews?productId=${encodeURIComponent(productId)}`);
-    if (res && res.success && Array.isArray(res.data)) {
-      return res.data;
+  if (supabase && typeof window === 'undefined') {
+    try {
+      const cacheKey = `reviews:product:${productId}`;
+      const cached = await getRedisCache<Review[]>(cacheKey);
+      if (cached && Array.isArray(cached)) return cached;
+
+      const { data } = await supabase
+        .from('reviews')
+        .select('*, user:profiles(id, username, full_name, avatar_url, headline, karma_points, is_maker)')
+        .eq('product_id', productId)
+        .order('created_at', { ascending: false })
+        .limit(100);
+      const list = (data || []) as Review[];
+      setRedisCache(cacheKey, list, 300).catch(() => { });
+      return list;
+    } catch {
+      return [];
     }
-  } catch (err) {
-    // fallback
+  }
+
+  if (typeof window !== 'undefined') {
+    try {
+      const res = await secureApiFetch<Review[]>(`/t/reviews?productId=${encodeURIComponent(productId)}`);
+      if (res && res.success && Array.isArray(res.data)) {
+        return res.data;
+      }
+    } catch (err) {
+      // fallback
+    }
   }
 
   // Fallback
@@ -2689,14 +2757,35 @@ export async function addReview(
 
 // --- Alternatives API ---
 export async function getAlternatives(productId: string, currentUserId?: string): Promise<AlternativeProduct[]> {
-  try {
-    const url = `/t/alternatives?productId=${encodeURIComponent(productId)}${currentUserId ? `&userId=${encodeURIComponent(currentUserId)}` : ''}`;
-    const res = await secureApiFetch<AlternativeProduct[]>(url);
-    if (res && res.success && Array.isArray(res.data)) {
-      return res.data;
+  if (supabase && typeof window === 'undefined') {
+    try {
+      const cacheKey = `alternatives:product:${productId}`;
+      const cached = await getRedisCache<AlternativeProduct[]>(cacheKey);
+      if (cached && Array.isArray(cached)) return cached;
+
+      const { data } = await supabase
+        .from('product_alternatives')
+        .select('*, alternative_product:products!alternative_id(id, name, tagline, logo_url, website_url, upvotes_count, tags), created_by_user:profiles!created_by(id, username, full_name, avatar_url)')
+        .eq('product_id', productId)
+        .order('votes_count', { ascending: false });
+      const list = (data || []) as AlternativeProduct[];
+      setRedisCache(cacheKey, list, 300).catch(() => { });
+      return list;
+    } catch {
+      return [];
     }
-  } catch (err) {
-    // fallback
+  }
+
+  if (typeof window !== 'undefined') {
+    try {
+      const url = `/t/alternatives?productId=${encodeURIComponent(productId)}${currentUserId ? `&userId=${encodeURIComponent(currentUserId)}` : ''}`;
+      const res = await secureApiFetch<AlternativeProduct[]>(url);
+      if (res && res.success && Array.isArray(res.data)) {
+        return res.data;
+      }
+    } catch (err) {
+      // fallback
+    }
   }
 
   // Fallback

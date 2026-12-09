@@ -17,8 +17,13 @@ const KNOWN_SCRAPER_USER_AGENTS = [
   'bytespider',
   'mj12bot',
   'ahrefsbot',
+  'ahrefssiteaudit',
   'semrushbot',
   'dotbot',
+  'epochal-search',
+  'petalbot',
+  'meta-webindexer',
+  'meta-externalagent',
   'rogue-scraper'
 ];
 

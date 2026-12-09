@@ -119,23 +119,10 @@ export default function BestProductsCatchAllPage({
   const isFirstMount = React.useRef(true);
   const PAGE_LIMIT = 20;
 
-  // Sync auth state from Redux and Supabase
+  // Sync auth state from centralized Redux store (providers.tsx)
   useEffect(() => {
-    if (reduxUser) {
-      setCurrentUser(reduxUser);
-    }
+    setCurrentUser(reduxUser ?? null);
   }, [reduxUser]);
-
-  useEffect(() => {
-    if (!supabase) return;
-    supabase.auth.getSession().then(({ data: { session } }) => {
-      setCurrentUser(session?.user ?? null);
-    });
-    const { data: { subscription } } = supabase.auth.onAuthStateChange((_event, session) => {
-      setCurrentUser(session?.user ?? null);
-    });
-    return () => subscription.unsubscribe();
-  }, []);
 
   // Compute UTC start and end bounds corresponding to the selected IST period
   const dateRange = useMemo(() => {

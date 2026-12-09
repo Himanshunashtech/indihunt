@@ -46,7 +46,10 @@ export async function GET(request: NextRequest) {
     } else {
       try {
         const supabase = await createServerSupabaseClient();
-        let query = supabase.from('billboard_ads').select('*').order('created_at', { ascending: false });
+        let query = supabase
+          .from('billboard_ads')
+          .select('id, title, image_url, destination_url, is_active, views_count, clicks_count, created_at')
+          .order('created_at', { ascending: false });
         if (!adminMode) {
           query = query.eq('is_active', true);
         }
