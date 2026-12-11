@@ -132,11 +132,11 @@ async function handleToolCall(name: string, args: Record<string, any> = {}) {
     return { categories, total: categories.length };
   }
 
-  const [{ createServerSupabaseClient }, { getCachedData, setCachedData }] = await Promise.all([
+  const [{ createPublicSupabaseClient }, { getCachedData, setCachedData }] = await Promise.all([
     import('@/lib/supabase/server'),
     import('@/lib/redis'),
   ]);
-  const supabase = await createServerSupabaseClient();
+  const supabase = createPublicSupabaseClient();
 
   if (name === 'search_products') {
     const queryStr = String(args.query || '').trim();
@@ -309,6 +309,9 @@ export async function OPTIONS() {
 
 export async function GET(request: NextRequest) {
   const accept = request.headers.get('accept') || '';
+  if (accept.includes('text/html') && !accept.includes('application/json')) {
+    return NextResponse.redirect(`${SITE_URL}/mcp-server`, 307);
+  }
   // Per MCP Streamable HTTP spec (2025-03-26), if the client requests an SSE
   // stream on GET and the server does not offer SSE, return 405 Method Not Allowed.
   if (accept.includes('text/event-stream') && !accept.includes('application/json')) {

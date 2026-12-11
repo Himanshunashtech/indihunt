@@ -22,7 +22,7 @@ export function McpAnnouncementBanner() {
 
   const handleCopy = async () => {
     try {
-      await navigator.clipboard.writeText("https://indihunt.in/mcp");
+      await navigator.clipboard.writeText("https://mcp.indihunt.in");
       setCopied(true);
       setTimeout(() => setCopied(false), 2000);
     } catch {}
@@ -61,7 +61,7 @@ export function McpAnnouncementBanner() {
           title="Copy MCP Server URL"
           className="inline-flex items-center gap-2 rounded-xl border border-border bg-card px-3 py-1.5 font-mono text-xs text-foreground shadow-2xs hover:border-orange-500/40 transition-colors cursor-pointer"
         >
-          <span>indihunt.in/mcp</span>
+          <span>mcp.indihunt.in</span>
           {copied ? (
             <Check className="w-3.5 h-3.5 text-emerald-500" />
           ) : (

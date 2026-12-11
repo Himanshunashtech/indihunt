@@ -1,7 +1,7 @@
 import { NextRequest } from 'next/server';
 import { createServerSupabaseClient } from '@/lib/supabase/server';
 import { apiSuccessSecure, apiFailure } from '@/lib/api/response';
-import { checkContentViolation } from '@/lib/supabase';
+import { checkContentViolation } from '@/lib/moderation';
 
 import { getCachedData, invalidateCache, invalidateCachePattern } from '@/lib/redis';
 import { bumpFeedVersion } from '@/lib/cache';
@@ -45,10 +45,10 @@ export async function PUT(
 
     const { data: updatedComment, error } = await dbClient
       .from('comments')
-      .update({ body: newBody, updated_at: new Date().toISOString() })
+      .update({ body: newBody })
       .eq('id', id)
       .eq('user_id', user.id)
-      .select('id, product_id, thread_id, user_id, body, parent_id, upvotes_count, created_at, updated_at, user:profiles(id, username, full_name, avatar_url, headline, karma_points, is_maker)')
+      .select('id, product_id, thread_id, user_id, body, parent_id, upvotes_count, created_at, user:profiles(id, username, full_name, avatar_url, headline, karma_points, is_maker)')
       .single();
 
     if (error) {

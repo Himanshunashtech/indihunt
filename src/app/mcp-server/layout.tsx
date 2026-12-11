@@ -10,7 +10,7 @@ export const metadata: Metadata = {
   openGraph: {
     title: "Official IndiHunt MCP Server",
     description:
-      "Connect Claude, ChatGPT, Cursor, VS Code, and other AI tools to IndiHunt via https://indihunt.in/mcp.",
+      "Connect Claude, ChatGPT, Cursor, VS Code, and other AI tools to IndiHunt via https://mcp.indihunt.in.",
     url: "https://indihunt.in/mcp-server",
     siteName: "IndiHunt",
     type: "website",

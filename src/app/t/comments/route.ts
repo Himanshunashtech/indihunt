@@ -1,10 +1,12 @@
 import { NextRequest } from 'next/server';
-import { createServerSupabaseClient } from '@/lib/supabase/server';
+import { createServerSupabaseClient, createPublicSupabaseClient } from '@/lib/supabase/server';
 import { getCachedData, setCachedData, invalidateCache, invalidateCachePattern } from '@/lib/redis';
 import { bumpFeedVersion } from '@/lib/cache';
-import { apiSuccessSecure, apiFailure, PUBLIC_CACHE_HEADERS } from '@/lib/api/response';
-import { checkContentViolation, getProductSlug } from '@/lib/supabase';
+import { apiSuccessSecure, apiFailure, PUBLIC_CACHE_HEADERS, isValidUUID } from '@/lib/api/response';
+import { checkContentViolation } from '@/lib/moderation';
+import { getProductSlug } from '@/lib/slug';
 import { revalidateTag } from 'next/cache';
+import { matchEdgeCache, putEdgeCache } from '@/lib/edge-cache';
 
 export const dynamic = 'force-dynamic';
 
@@ -48,10 +50,13 @@ async function resolveCommentProductId(key: string, supabase: any): Promise<stri
 }
 
 const COMMENT_COLS =
-  'id, product_id, thread_id, user_id, body, parent_id, upvotes_count, created_at, updated_at, user:profiles(id, username, full_name, avatar_url, headline, karma_points, is_maker)';
+  'id, product_id, thread_id, user_id, body, parent_id, upvotes_count, created_at, user:profiles(id, username, full_name, avatar_url, headline, karma_points, is_maker)';
 
 export async function GET(request: NextRequest) {
   try {
+    const edgeHit = await matchEdgeCache(request);
+    if (edgeHit) return edgeHit;
+
     const { searchParams } = new URL(request.url);
     const productId = searchParams.get('productId') || searchParams.get('product_id');
     const threadId = searchParams.get('threadId') || searchParams.get('thread_id');
@@ -66,17 +71,22 @@ export async function GET(request: NextRequest) {
     }
 
     let targetProductId = productId;
-    const supabase = await createServerSupabaseClient();
+    const supabase = createPublicSupabaseClient();
 
     if (productId) {
-      targetProductId = await resolveCommentProductId(productId, supabase) || productId;
+      targetProductId = await resolveCommentProductId(productId, supabase);
+      if (!targetProductId || !isValidUUID(targetProductId)) {
+        return putEdgeCache(request, apiSuccessSecure([], 200, PUBLIC_CACHE_HEADERS), 120);
+      }
+    } else if (threadId && !isValidUUID(threadId)) {
+      return putEdgeCache(request, apiSuccessSecure([], 200, PUBLIC_CACHE_HEADERS), 120);
     }
 
     const baseKey = targetProductId ? `comments:product:${targetProductId}` : `comments:thread:${threadId}`;
     const cacheKey = isPaginated ? `${baseKey}:p${page}:l${limit}` : baseKey;
     const cached = await getCachedData<any[]>(cacheKey);
     if (cached) {
-      return apiSuccessSecure(cached, 200, PUBLIC_CACHE_HEADERS);
+      return putEdgeCache(request, apiSuccessSecure(cached, 200, PUBLIC_CACHE_HEADERS), 120);
     }
 
     let query = supabase.from('comments').select(COMMENT_COLS);
@@ -106,7 +116,7 @@ export async function GET(request: NextRequest) {
       await setCachedData(`comments:product:${productId}`, list, 120);
     }
 
-    return apiSuccessSecure(list, 200, PUBLIC_CACHE_HEADERS);
+    return putEdgeCache(request, apiSuccessSecure(list, 200, PUBLIC_CACHE_HEADERS), 120);
   } catch (error: any) {
     return apiFailure(error?.message || 'Failed to fetch comments', 500);
   }

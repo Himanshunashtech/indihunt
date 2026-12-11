@@ -2,7 +2,7 @@ import { NextRequest } from 'next/server';
 import { createServerSupabaseClient } from '@/lib/supabase/server';
 import { invalidateCache, invalidateCachePattern } from '@/lib/redis';
 import { apiSuccessSecure, apiFailure } from '@/lib/api/response';
-import { getProductSlug } from '@/lib/supabase';
+import { getProductSlug } from '@/lib/slug';
 
 export const dynamic = 'force-dynamic';
 

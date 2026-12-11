@@ -71,7 +71,7 @@ A community-driven, full-stack platform for discovering, sharing, and discussing
   - Investing: `/categories/investing`
 
 ## MCP Server (Model Context Protocol)
-- **Endpoint**: `https://indihunt.in/mcp` (Streamable HTTP / JSON-RPC 2.0)
+- **Endpoint**: `https://mcp.indihunt.in` (Streamable HTTP / JSON-RPC 2.0)
 - **Available Tools**:
   - `search_products`: Search IndiHunt's software catalog by keyword, category, or pricing type.
   - `get_product`: Fetch full product details, pricing, maker profile, and reviews by slug.

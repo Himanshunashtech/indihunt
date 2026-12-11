@@ -2,7 +2,7 @@ import { NextRequest, after } from 'next/server';
 import { revalidatePath } from 'next/cache';
 import { createServerSupabaseClient } from '@/lib/supabase/server';
 import { apiSuccessSecure, apiFailure } from '@/lib/api/response';
-import { getProductSlug } from '@/lib/supabase';
+import { getProductSlug } from '@/lib/slug';
 import { getCachedData, invalidateCache, invalidateCachePattern } from '@/lib/redis';
 import { bumpFeedVersion } from '@/lib/cache';
 import { validateVoteVelocity } from '@/lib/antiFraud';

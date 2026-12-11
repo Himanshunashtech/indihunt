@@ -72,6 +72,22 @@ interface ChangelogItem {
 
 const CHANGELOG: ChangelogItem[] = [
   {
+    version: "v8.16.0",
+    date: "December 2026",
+    title: "Supabase API Traffic Reduction, ISR Restoration & Schema Error Fixes",
+    summary: "Eliminated recurring 400 Bad Request schema errors on billboard_ads and profiles/comments, restored Next.js ISR and OpenNext R2 edge caching on SSR pages, and added multi-tier Cloudflare/Redis caching across public API routes.",
+    icon: Zap,
+    iconColor: "text-orange-400",
+    iconBg: "bg-orange-500/10",
+    tags: ["Performance", "Bugfix", "Database", "Architecture"],
+    features: [
+      { icon: CheckCircle, text: "Fixed 400 Schema Errors: Aligned BILLBOARD_COLS in products-server.ts with the live billboard_ads schema and removed nonexistent tech_stack from PROFILE_PUBLIC_COLS." },
+      { icon: Zap, text: "Restored ISR & R2 Incremental Cache: Added cookie-free createPublicSupabaseClient() so Home, Product Detail, and Best Products pages honor revalidate=300 instead of opting out into per-request SSR." },
+      { icon: Database, text: "Multi-Tier Caching Across SSR & APIs: Cached getHomeProductsDirect, getHomeThreadsDirect, getHomeBillboardsDirect, getProductRankServerDirect, getProductCached, getPromotedProducts, getPaginatedProducts, and public /t/* GET routes with Cloudflare Edge Cache + Upstash Redis." },
+    ],
+    highlight: true,
+  },
+  {
     version: "v8.15.0",
     date: "December 2026",
     title: "Security Hardening, Caching & Performance Optimization",

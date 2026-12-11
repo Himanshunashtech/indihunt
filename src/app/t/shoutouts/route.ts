@@ -1,24 +1,32 @@
 import { NextRequest } from 'next/server';
-import { createServerSupabaseClient } from '@/lib/supabase/server';
+import { createServerSupabaseClient, createPublicSupabaseClient } from '@/lib/supabase/server';
 import { getCachedData, setCachedData, invalidateCache } from '@/lib/redis';
-import { apiSuccessSecure, apiFailure } from '@/lib/api/response';
+import { apiSuccessSecure, apiFailure, PUBLIC_CACHE_HEADERS, isValidUUID } from '@/lib/api/response';
+import { matchEdgeCache, putEdgeCache } from '@/lib/edge-cache';
 
 export const dynamic = 'force-dynamic';
 
 // GET /t/shoutouts?productId=xxx OR ?shouted_product_id=xxx
 export async function GET(request: NextRequest) {
   try {
+    const edgeHit = await matchEdgeCache(request);
+    if (edgeHit) return edgeHit;
+
     const { searchParams } = new URL(request.url);
     const productId = searchParams.get('productId') || searchParams.get('product_id');
     const shoutedProductId = searchParams.get('shouted_product_id') || searchParams.get('shoutedProductId');
 
     if (!productId && !shoutedProductId) return apiFailure('productId or shouted_product_id is required', 400);
 
+    if ((productId && !isValidUUID(productId)) || (shoutedProductId && !isValidUUID(shoutedProductId))) {
+      return putEdgeCache(request, apiSuccessSecure([], 200, PUBLIC_CACHE_HEADERS), 300);
+    }
+
     const cacheKey = productId ? `shoutouts:${productId}` : `shoutouts:given:${shoutedProductId}`;
     const cached = await getCachedData<any[]>(cacheKey);
-    if (cached) return apiSuccessSecure(cached);
+    if (cached) return putEdgeCache(request, apiSuccessSecure(cached, 200, PUBLIC_CACHE_HEADERS), 300);
 
-    const supabase = await createServerSupabaseClient();
+    const supabase = createPublicSupabaseClient();
     let query = supabase.from('product_shoutouts');
 
     if (productId) {
@@ -31,7 +39,7 @@ export async function GET(request: NextRequest) {
 
       const list = shoutouts || [];
       await setCachedData(cacheKey, list, 300);
-      return apiSuccessSecure(list);
+      return putEdgeCache(request, apiSuccessSecure(list, 200, PUBLIC_CACHE_HEADERS), 300);
     } else {
       const { data: shoutouts, error } = await query
         .select('*, shouted_product:products!product_id(id, name, tagline, logo_url, website_url, upvotes_count)')
@@ -42,7 +50,7 @@ export async function GET(request: NextRequest) {
 
       const list = shoutouts || [];
       await setCachedData(cacheKey, list, 300);
-      return apiSuccessSecure(list);
+      return putEdgeCache(request, apiSuccessSecure(list, 200, PUBLIC_CACHE_HEADERS), 300);
     }
   } catch (error: any) {
     return apiFailure(error?.message || 'Failed to fetch shoutouts', 500);

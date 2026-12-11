@@ -3,7 +3,7 @@ import { createServerSupabaseClient } from '@/lib/supabase/server';
 import { createAdminSupabaseClient } from '@/lib/supabase/admin';
 import { apiSuccessSecure, apiFailure, PUBLIC_CACHE_HEADERS } from '@/lib/api/response';
 import { invalidateCachePattern } from '@/lib/redis';
-import { checkContentViolation } from '@/lib/supabase';
+import { checkContentViolation } from '@/lib/moderation';
 
 export const dynamic = 'force-dynamic';
 

@@ -1,8 +1,9 @@
 import { NextRequest } from 'next/server';
-import { createServerSupabaseClient } from '@/lib/supabase/server';
+import { createServerSupabaseClient, createPublicSupabaseClient } from '@/lib/supabase/server';
 import { getCachedData, setCachedData, invalidateCache } from '@/lib/redis';
 import { apiSuccessSecure, apiFailure, PUBLIC_CACHE_HEADERS, isValidUUID } from '@/lib/api/response';
 import { MOCK_PROFILES } from '@/lib/supabase';
+import { matchEdgeCache, putEdgeCache } from '@/lib/edge-cache';
 
 export const dynamic = 'force-dynamic';
 
@@ -26,20 +27,25 @@ export async function GET(request: NextRequest) {
     const queryStr = searchParams.get('q') || searchParams.get('search');
     const fresh = searchParams.get('fresh') === 'true';
 
+    if (!fresh && !userId && !queryStr) {
+      const edgeHit = await matchEdgeCache(request);
+      if (edgeHit) return edgeHit;
+    }
+
     // 1. Check Redis Cache
     if (!fresh && !queryStr && userId) {
       const cached = await getCachedData<any>(`profile:id:${userId}`);
       if (cached) return apiSuccessSecure(formatProfile(cached));
     } else if (!fresh && !queryStr && username) {
       const cached = await getCachedData<any>(`profile:username:${username}`);
-      if (cached) return apiSuccessSecure(formatProfile(cached), 200, PUBLIC_CACHE_HEADERS);
+      if (cached) return putEdgeCache(request, apiSuccessSecure(formatProfile(cached), 200, PUBLIC_CACHE_HEADERS), 300);
     } else if (!fresh && !userId && !username && !queryStr) {
       const cachedAll = await getCachedData<any[]>('profiles:all');
-      if (cachedAll) return apiSuccessSecure(cachedAll.map(formatProfile), 200, PUBLIC_CACHE_HEADERS);
+      if (cachedAll) return putEdgeCache(request, apiSuccessSecure(cachedAll.map(formatProfile), 200, PUBLIC_CACHE_HEADERS), 300);
     }
 
     try {
-      const supabase = await createServerSupabaseClient();
+      const supabase = createPublicSupabaseClient();
 
       if (userId) {
         if (isValidUUID(userId)) {
@@ -66,7 +72,7 @@ export async function GET(request: NextRequest) {
         if (profile && !error) {
           const formatted = formatProfile(profile);
           await setCachedData(`profile:username:${cleaned}`, formatted, 3600);
-          return apiSuccessSecure(formatted, 200, PUBLIC_CACHE_HEADERS);
+          return putEdgeCache(request, apiSuccessSecure(formatted, 200, PUBLIC_CACHE_HEADERS), 300);
         }
       } else if (queryStr) {
         const qClean = queryStr.replace(/^@/, '').replace(/[%,()*\\]/g, ' ').toLowerCase().trim();
@@ -88,7 +94,7 @@ export async function GET(request: NextRequest) {
         if (!error && allProfiles && allProfiles.length > 0) {
           const formattedList = allProfiles.map(formatProfile);
           await setCachedData('profiles:all', formattedList, 300);
-          return apiSuccessSecure(formattedList);
+          return putEdgeCache(request, apiSuccessSecure(formattedList, 200, PUBLIC_CACHE_HEADERS), 300);
         }
       }
     } catch (dbErr) {

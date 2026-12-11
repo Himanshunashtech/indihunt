@@ -1,13 +1,16 @@
 import { NextRequest } from 'next/server';
-import { createServerSupabaseClient } from '@/lib/supabase/server';
+import { createServerSupabaseClient, createPublicSupabaseClient } from '@/lib/supabase/server';
 import { getCachedData, setCachedData, invalidateCachePattern } from '@/lib/redis';
 import { apiSuccessSecure, apiFailure, PUBLIC_CACHE_HEADERS } from '@/lib/api/response';
-import { checkContentViolation } from '@/lib/supabase';
+import { matchEdgeCache, putEdgeCache } from '@/lib/edge-cache';
 
 export const dynamic = 'force-dynamic';
 
 export async function GET(request: NextRequest) {
   try {
+    const edgeHit = await matchEdgeCache(request);
+    if (edgeHit) return edgeHit;
+
     const { searchParams } = new URL(request.url);
     const userId = searchParams.get('userId');
     const authorId = searchParams.get('authorId') || searchParams.get('author_id');
@@ -24,11 +27,11 @@ export async function GET(request: NextRequest) {
     if (!userId && !authorId && !queryStr) {
       const cached = await getCachedData<any[]>(cacheKey);
       if (cached && Array.isArray(cached) && cached.length > 0) {
-        return apiSuccessSecure(cached, 200, PUBLIC_CACHE_HEADERS);
+        return putEdgeCache(request, apiSuccessSecure(cached, 200, PUBLIC_CACHE_HEADERS), 120);
       }
     }
 
-    const supabase = await createServerSupabaseClient();
+    const supabase = (userId || authorId) ? await createServerSupabaseClient() : createPublicSupabaseClient();
     let query = supabase
       .from('threads')
       .select('id, title, body, category, product_id, upvotes_count, comments_count, created_at, user:profiles(id, username, full_name, avatar_url, headline, karma_points)')
@@ -80,7 +83,8 @@ export async function GET(request: NextRequest) {
       }));
     }
 
-    return apiSuccessSecure(threads, 200, (userId || authorId || queryStr) ? undefined : PUBLIC_CACHE_HEADERS);
+    const resp = apiSuccessSecure(threads, 200, (userId || authorId || queryStr) ? undefined : PUBLIC_CACHE_HEADERS);
+    return (userId || authorId || queryStr) ? resp : putEdgeCache(request, resp, 120);
   } catch (error: any) {
     return apiFailure(error?.message || 'Failed to fetch threads', 500);
   }
@@ -103,6 +107,7 @@ export async function POST(request: NextRequest) {
       return apiFailure('Missing required fields (title, body)', 400);
     }
 
+    const { checkContentViolation } = await import('@/lib/supabase');
     const titleViolation = checkContentViolation(title);
     if (titleViolation.hasViolation) {
       return apiFailure(titleViolation.message || 'Content violation in thread title', 400);

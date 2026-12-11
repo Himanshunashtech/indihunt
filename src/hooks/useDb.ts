@@ -131,7 +131,7 @@ export function usePromotedProducts(existingProducts?: Product[], initialData?: 
   return useQuery({
     queryKey: ["promoted_products", currentUserId || "guest"],
     queryFn: () => getPromotedProducts(existingProducts),
-    staleTime: 30 * 1000,
+    staleTime: 5 * 60 * 1000,
     initialData: initialData && initialData.length > 0 
       ? () => {
           if (currentUserId && typeof window !== 'undefined') {

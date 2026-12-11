@@ -1,8 +1,23 @@
 import { createServerClient } from '@supabase/ssr';
+import { createClient } from '@supabase/supabase-js';
 import { cookies } from 'next/headers';
 
 const supabaseUrl = process.env.NEXT_PUBLIC_SUPABASE_URL || '';
 const supabaseAnonKey = process.env.NEXT_PUBLIC_SUPABASE_ANON_KEY || '';
+
+/**
+ * Cookie-free public Supabase client for ISR pages, `unstable_cache`, and anonymous GET routes.
+ * Avoids calling `cookies()`, which would opt Next.js routes out of ISR/Full Route Cache.
+ */
+export function createPublicSupabaseClient() {
+  return createClient(supabaseUrl, supabaseAnonKey, {
+    auth: {
+      persistSession: false,
+      autoRefreshToken: false,
+      detectSessionInUrl: false,
+    },
+  });
+}
 
 /**
  * Server-side Supabase client for Next.js Route Handlers and Server Components.

@@ -1,10 +1,13 @@
 import { Redis } from '@upstash/redis';
 
 // Initialize Upstash Redis client (server-only)
+// Note: pass `cache: 'default'` so @upstash/redis does NOT send `cache: 'no-store'` on fetch(),
+// which would otherwise force Next.js ISR pages into per-request dynamic rendering (`ƒ`).
 export const redis = (typeof window === 'undefined' && process.env.UPSTASH_REDIS_REST_URL && process.env.UPSTASH_REDIS_REST_TOKEN)
   ? new Redis({
       url: process.env.UPSTASH_REDIS_REST_URL,
       token: process.env.UPSTASH_REDIS_REST_TOKEN,
+      cache: 'default',
     })
   : null;
 
@@ -29,7 +32,7 @@ interface CacheEntry<T> {
 }
 
 const MAX_L1_ENTRIES = 500;
-const MAX_L1_TTL_SECONDS = 15;
+const MAX_L1_TTL_SECONDS = 60;
 const memoryStore = new Map<string, CacheEntry<any>>();
 
 function setL1Cache<T>(key: string, value: T, ttlSeconds: number): void {

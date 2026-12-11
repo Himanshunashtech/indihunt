@@ -5,7 +5,7 @@ import Link from "next/link";
 import Navbar from "@/components/Navbar";
 import { Copy, Check, Terminal, Sparkles, Code2, ExternalLink } from "lucide-react";
 
-const MCP_URL = "https://indihunt.in/mcp";
+const MCP_URL = "https://mcp.indihunt.in";
 
 const RESEARCH_PROMPTS = [
   "Find startups in AI agents that launched last month on IndiHunt.",
@@ -149,7 +149,7 @@ const CLIENT_GUIDES: ClientGuide[] = [
     name: "ChatGPT",
     steps: [
       "Open ChatGPT Settings → Apps & Connectors → Create.",
-      "Enter Name: IndiHunt, MCP Server URL: https://indihunt.in/mcp, and Authentication: None.",
+      "Enter Name: IndiHunt, MCP Server URL: https://mcp.indihunt.in, and Authentication: None.",
     ],
     codeLabel: "Server URL",
     code: MCP_URL,
@@ -416,11 +416,16 @@ export default function McpServerPage() {
           </div>
           <div className="grid grid-cols-1 sm:grid-cols-2 gap-3">
             {[
-              { name: "search_products", desc: "Search IndiHunt software by keyword, category, or pricing type." },
+              { name: "search_products", desc: "Search IndiHunt software by keyword, category, pricing type, or open-source status." },
               { name: "get_product", desc: "Fetch full product details, pricing, maker info, and reviews by slug." },
-              { name: "get_top_products", desc: "Get top-ranked launches for today, this week, month, or all-time." },
+              { name: "get_top_products", desc: "Get top-ranked launches for today, this week, month, year, or all-time." },
               { name: "get_product_alternatives", desc: "Find competing and alternative tools in the same category." },
+              { name: "compare_products", desc: "Compare 2 to 4 products side by side (pricing, upvotes, tags, open source)." },
+              { name: "get_maker_profile", desc: "Get public profile, karma, streak, and launched products for any maker." },
               { name: "list_categories", desc: "List all official IndiHunt software categories and URLs." },
+              { name: "whoami", desc: "Check the signed-in IndiHunt account and your managed launches (requires Bearer token)." },
+              { name: "preview_or_submit_launch", desc: "Preview a new launch draft and submit only after explicit confirmation." },
+              { name: "update_my_launch", desc: "Preview tagline, description, or schedule updates and apply after confirmation." },
             ].map((tool) => (
               <div key={tool.name} className="rounded-2xl border border-border bg-card p-4 space-y-1">
                 <div className="flex items-center gap-2">
@@ -428,6 +433,45 @@ export default function McpServerPage() {
                   <code className="font-mono text-sm font-semibold text-foreground">{tool.name}</code>
                 </div>
                 <p className="text-xs sm:text-sm text-muted-foreground">{tool.desc}</p>
+              </div>
+            ))}
+          </div>
+        </section>
+
+        {/* ─── QUESTIONS / FAQ ─── */}
+        <section className="space-y-5">
+          <div className="space-y-1">
+            <h2 className="text-2xl font-bold tracking-tight text-foreground">Questions</h2>
+            <p className="text-sm text-muted-foreground">
+              Everything you need to know about connecting AI assistants to IndiHunt.
+            </p>
+          </div>
+          <div className="divide-y divide-border rounded-3xl border border-border bg-card">
+            {[
+              {
+                q: "What is the IndiHunt MCP server?",
+                a: "The IndiHunt MCP server connects AI tools like Claude, ChatGPT, and Cursor to IndiHunt through the Model Context Protocol. Your assistant can search and compare products, read reviews, check daily/weekly/monthly/yearly leaderboards, and prepare and submit your launch.",
+              },
+              {
+                q: "Can I launch my product from my AI assistant?",
+                a: "Yes. When signed in with your IndiHunt access token, your assistant can start a draft, validate required details, and preview the launch. After you explicitly confirm, it submits the launch. You can also edit a submitted launch or reschedule it to another day.",
+              },
+              {
+                q: "Will my assistant submit or change anything without asking?",
+                a: "No. Submitting, editing, and rescheduling each default to preview mode and return the exact proposed change first. The server instructs your assistant to show you that preview and wait for your confirmation before applying any change.",
+              },
+              {
+                q: "What product data can my assistant see?",
+                a: "Product profiles with makers, categories, pricing type, open-source status, upvotes, and recent user reviews; alternatives; side-by-side product comparisons; maker profiles; and leaderboards for any day, week, month, or year.",
+              },
+              {
+                q: "What can it access in my account?",
+                a: "Only your profile and the drafts or launches you own as a maker (enforced by your personal Bearer token and Row-Level Security). Public product search, reviews, comparisons, and leaderboards use public IndiHunt catalog data.",
+              },
+            ].map((item) => (
+              <div key={item.q} className="p-6 space-y-2">
+                <h3 className="text-base font-semibold text-foreground">{item.q}</h3>
+                <p className="text-sm leading-relaxed text-muted-foreground">{item.a}</p>
               </div>
             ))}
           </div>

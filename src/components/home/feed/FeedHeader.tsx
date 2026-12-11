@@ -1,7 +1,7 @@
 "use client";
 
 import React from "react";
-import { Package } from "lucide-react";
+import { Package, Rocket, ArrowUpRight } from "lucide-react";
 
 export type FeedTabType = "all" | "upcoming";
 
@@ -26,8 +26,8 @@ export default function FeedHeader({
   ];
 
   return (
-    <div className="flex flex-col sm:flex-row justify-between items-start sm:items-center gap-4 pb-1 mb-2">
-      <div className="flex gap-6">
+    <div className="flex items-center justify-between gap-4 pb-1 mb-2 w-full">
+      <div className="flex items-center gap-6">
         {tabs.map((tab) => (
           <button
             key={tab.id}
@@ -47,6 +47,15 @@ export default function FeedHeader({
           </button>
         ))}
       </div>
+      <a
+        href="https://new.indihunt.in"
+        className="py-1.5 text-base font-medium border-b-2 border-transparent text-foreground/80 hover:text-[#ff5733] hover:border-[#ff5733]/50 transition-all cursor-pointer focus:outline-none flex items-center gap-1.5 shrink-0 group"
+        title="Try New IndiHunt"
+      >
+        <Rocket className="w-4 h-4 text-[#ff5733] group-hover:-translate-y-0.5 transition-transform" />
+        <span>New IndiHunt</span>
+        <ArrowUpRight className="w-3.5 h-3.5 text-muted-foreground group-hover:text-[#ff5733] transition-colors" />
+      </a>
     </div>
   );
 }

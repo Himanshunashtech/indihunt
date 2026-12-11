@@ -8,17 +8,32 @@ interface DatePickerModalProps {
   currentSelectedDate?: Date;
 }
 
+const IST_OFFSET_MS = 5.5 * 60 * 60 * 1000;
+
+function getIstWallClockDate(utcMs = Date.now()): Date {
+  const ist = new Date(utcMs + IST_OFFSET_MS);
+  // Represent IST calendar year/month/day in local Date constructor for clean grid rendering
+  return new Date(ist.getUTCFullYear(), ist.getUTCMonth(), ist.getUTCDate());
+}
+
 export default function DatePickerModal({
   isOpen,
   onClose,
   onSelectDate,
   currentSelectedDate
 }: DatePickerModalProps) {
+  const [istToday, setIstToday] = useState<Date>(() => getIstWallClockDate());
+
   const isPastOrToday = (d?: Date) => {
     if (!d) return false;
-    const today = new Date();
-    today.setHours(23, 59, 59, 999);
-    return d.getTime() <= today.getTime();
+    const todayWall = getIstWallClockDate();
+    return (
+      d.getFullYear() < todayWall.getFullYear() ||
+      (d.getFullYear() === todayWall.getFullYear() && d.getMonth() < todayWall.getMonth()) ||
+      (d.getFullYear() === todayWall.getFullYear() &&
+        d.getMonth() === todayWall.getMonth() &&
+        d.getDate() <= todayWall.getDate())
+    );
   };
 
   const getValidDate = (date?: Date) => {
@@ -30,6 +45,22 @@ export default function DatePickerModal({
   const [scheduledCounts, setScheduledCounts] = useState<Record<string, number>>({});
   const [, setLoadingCounts] = useState(false);
   const [isSubmitting, setIsSubmitting] = useState(false);
+
+  // Automatically refresh calendar at exact 12:00:00 AM IST if modal stays open across midnight
+  useEffect(() => {
+    if (!isOpen) return;
+    setIstToday(getIstWallClockDate());
+    const nowIst = new Date(Date.now() + IST_OFFSET_MS);
+    const nextMidnightUtc =
+      Date.UTC(nowIst.getUTCFullYear(), nowIst.getUTCMonth(), nowIst.getUTCDate() + 1, 0, 0, 1) -
+      IST_OFFSET_MS;
+    const msUntilMidnight = Math.max(1000, nextMidnightUtc - Date.now());
+    const timer = setTimeout(() => {
+      setIstToday(getIstWallClockDate());
+      setSelectedDate((prev) => getValidDate(prev));
+    }, Math.min(msUntilMidnight, 2147483647));
+    return () => clearTimeout(timer);
+  }, [isOpen]);
 
   useEffect(() => {
     if (!isOpen) {
@@ -57,10 +88,9 @@ export default function DatePickerModal({
 
   if (!isOpen) return null;
 
-  // Generate dates starting from tomorrow up to December 31 of the next calendar year
+  // Generate dates starting from tomorrow (IST) up to December 31 of the next calendar year
   const dates: Date[] = [];
-  const start = new Date();
-  start.setDate(start.getDate() + 1); // Exclude today; scheduling begins from tomorrow
+  const start = new Date(istToday.getFullYear(), istToday.getMonth(), istToday.getDate() + 1);
   const end = new Date(start.getFullYear() + 2, 11, 31); // December 31 of the year after next
   for (let d = new Date(start); d <= end; d.setDate(d.getDate() + 1)) {
     dates.push(new Date(d));
@@ -76,10 +106,8 @@ export default function DatePickerModal({
   };
 
   const formatDay = (d: Date) => {
-    const today = new Date();
-    if (isSameDay(d, today)) return "Today";
-    const tomorrow = new Date();
-    tomorrow.setDate(tomorrow.getDate() + 1);
+    if (isSameDay(d, istToday)) return "Today";
+    const tomorrow = new Date(istToday.getFullYear(), istToday.getMonth(), istToday.getDate() + 1);
     if (isSameDay(d, tomorrow)) return "Tomorrow";
     return d.toLocaleDateString("en-US", { weekday: "short" });
   };

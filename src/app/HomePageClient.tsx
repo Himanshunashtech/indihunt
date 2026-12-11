@@ -127,7 +127,17 @@ export default function HomePageClient({
       setOnboardTwitter(reduxProfile.twitter_url || "");
       setOnboardHeadline(reduxProfile.headline || "");
 
-      if (reduxProfile.onboarding_completed === false) {
+      const localDone =
+        typeof window !== "undefined" &&
+        reduxUser?.id &&
+        localStorage.getItem(`ih_onboarding_done_${reduxUser.id}`) === "1";
+
+      const hasCompletedProfileFields = Boolean(
+        reduxProfile.onboarding_completed === true ||
+        (reduxProfile.username && reduxProfile.headline)
+      );
+
+      if (reduxProfile.onboarding_completed === false && !localDone && !hasCompletedProfileFields) {
         setShowOnboarding(true);
       } else {
         setShowOnboarding(false);
@@ -620,6 +630,11 @@ export default function HomePageClient({
       dispatch(setReduxProfile(updated));
       setProfile(updated);
       setShowOnboarding(false);
+      try {
+        localStorage.setItem(`ih_onboarding_done_${currentUserId}`, "1");
+        localStorage.setItem(`ih_profile_${currentUserId}`, JSON.stringify(updated));
+        localStorage.setItem("indihunt_profile", JSON.stringify(updated));
+      } catch {}
       refetchProducts();
     }
   };
@@ -907,12 +922,9 @@ export default function HomePageClient({
       sections.push({
         id: "upcoming-prelaunch",
         title: "🚀 Scheduled Upcoming Launches",
-        subtitle: `Scheduled to go live next (${upcomingProducts.length} scheduled launches)`,
         items: visibleUpcoming,
         emptyMessage: "No upcoming launches scheduled.",
         totalUpcoming: upcomingProducts.length,
-        seeAllText: "View all scheduled launches",
-        seeAllHref: "/?tab=upcoming",
       });
     }
 

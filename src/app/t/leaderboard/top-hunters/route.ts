@@ -1,14 +1,18 @@
 import { NextRequest } from 'next/server';
-import { createServerSupabaseClient } from '@/lib/supabase/server';
+import { createPublicSupabaseClient } from '@/lib/supabase/server';
 import { apiSuccessSecure, SEMI_PUBLIC_CACHE_HEADERS } from '@/lib/api/response';
 import { getCachedData, setCachedData } from '@/lib/redis';
 import { MOCK_PROFILES } from '@/lib/supabase';
 import { Hunter } from '@/types';
+import { matchEdgeCache, putEdgeCache } from '@/lib/edge-cache';
 
 export const dynamic = 'force-dynamic';
 
 export async function GET(request: NextRequest) {
   try {
+    const edgeHit = await matchEdgeCache(request);
+    if (edgeHit) return edgeHit;
+
     const { searchParams } = new URL(request.url);
     const rawLimit = parseInt(searchParams.get('limit') || '300', 10);
     const limit = Math.min(Number.isFinite(rawLimit) && rawLimit > 0 ? rawLimit : 300, 300);
@@ -17,7 +21,7 @@ export async function GET(request: NextRequest) {
     const cacheKey = `redis_leaderboard_hunters_${timeRange}_${limit}_v3`;
     const cached = await getCachedData<Hunter[]>(cacheKey);
     if (cached && Array.isArray(cached) && cached.length > 0) {
-      return apiSuccessSecure(cached, 200, SEMI_PUBLIC_CACHE_HEADERS);
+      return putEdgeCache(request, apiSuccessSecure(cached, 200, SEMI_PUBLIC_CACHE_HEADERS), 300);
     }
 
     const now = Date.now();
@@ -33,7 +37,7 @@ export async function GET(request: NextRequest) {
     const hunterMap = new Map<string, Hunter>();
 
     try {
-      const supabase = await createServerSupabaseClient();
+      const supabase = createPublicSupabaseClient();
 
       // 1. Fetch top active products with index-backed filter and ordering
       let prodQuery = supabase
@@ -154,7 +158,7 @@ export async function GET(request: NextRequest) {
       await setCachedData(cacheKey, result, 300);
     }
 
-    return apiSuccessSecure(result, 200, SEMI_PUBLIC_CACHE_HEADERS);
+    return putEdgeCache(request, apiSuccessSecure(result, 200, SEMI_PUBLIC_CACHE_HEADERS), 300);
   } catch (error: any) {
     console.error('[GET /t/leaderboard/top-hunters] Fatal error:', error);
     return apiSuccessSecure([], 200, SEMI_PUBLIC_CACHE_HEADERS);

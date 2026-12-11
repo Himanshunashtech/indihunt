@@ -1,9 +1,10 @@
 import { NextRequest } from 'next/server';
 import { createAdminSupabaseClient } from '@/lib/supabase/admin';
-import { createServerSupabaseClient } from '@/lib/supabase/server';
+import { createPublicSupabaseClient } from '@/lib/supabase/server';
 import { redis, getCachedData, setCachedData } from '@/lib/redis';
 import { cached } from '@/lib/cache';
 import { apiSuccessSecure, apiFailure, PUBLIC_CACHE_HEADERS } from '@/lib/api/response';
+import { matchEdgeCache, putEdgeCache } from '@/lib/edge-cache';
 
 export const dynamic = 'force-dynamic';
 
@@ -60,7 +61,7 @@ async function fetchActiveAdPool(): Promise<any[]> {
     try {
       supabase = createAdminSupabaseClient();
     } catch {
-      supabase = await createServerSupabaseClient();
+      supabase = createPublicSupabaseClient();
     }
 
     const { data, error } = await supabase
@@ -92,6 +93,11 @@ export async function GET(request: NextRequest) {
     const device = searchParams.get('device') as 'mobile' | 'desktop' | null;
     const sessionId = searchParams.get('sessionId');
     const seenRaw = searchParams.get('seenAdIds');
+
+    if (!sessionId && !seenRaw) {
+      const edgeHit = await matchEdgeCache(request);
+      if (edgeHit) return edgeHit;
+    }
 
     let dbAds = (await cached<any[]>('active_ad_campaigns', 300, fetchActiveAdPool)) || [];
 
@@ -165,7 +171,8 @@ export async function GET(request: NextRequest) {
       ? { 'Cache-Control': 'private, no-store, max-age=0' }
       : PUBLIC_CACHE_HEADERS;
 
-    return apiSuccessSecure({ ad: adToReturn }, 200, headers);
+    const resp = apiSuccessSecure({ ad: adToReturn }, 200, headers);
+    return (!sessionId && !seenRaw) ? putEdgeCache(request, resp, 120) : resp;
   } catch (err: any) {
     return apiFailure(err?.message || 'Internal Server Error', 500);
   }

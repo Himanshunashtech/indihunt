@@ -1,9 +1,10 @@
 import { NextRequest } from 'next/server';
-import { createServerSupabaseClient } from '@/lib/supabase/server';
+import { createServerSupabaseClient, createPublicSupabaseClient } from '@/lib/supabase/server';
 import { getCachedData, setCachedData, invalidateCache } from '@/lib/redis';
-import { apiSuccessSecure, apiFailure, PUBLIC_CACHE_HEADERS } from '@/lib/api/response';
-import { checkContentViolation } from '@/lib/supabase';
+import { apiSuccessSecure, apiFailure, PUBLIC_CACHE_HEADERS, isValidUUID } from '@/lib/api/response';
+import { checkContentViolation } from '@/lib/moderation';
 import { revalidateTag } from 'next/cache';
+import { matchEdgeCache, putEdgeCache } from '@/lib/edge-cache';
 
 export const dynamic = 'force-dynamic';
 
@@ -19,6 +20,9 @@ const REVIEW_COLS =
 // GET /t/reviews?productId=xxx OR ?userId=xxx
 export async function GET(request: NextRequest) {
   try {
+    const edgeHit = await matchEdgeCache(request);
+    if (edgeHit) return edgeHit;
+
     const { searchParams } = new URL(request.url);
     const productId = searchParams.get('productId') || searchParams.get('product_id');
     const userId = searchParams.get('userId') || searchParams.get('user_id');
@@ -41,12 +45,15 @@ export async function GET(request: NextRequest) {
     }
 
     if (!productId) return apiFailure('productId or userId is required', 400);
+    if (!isValidUUID(productId)) {
+      return putEdgeCache(request, apiSuccessSecure([], 200, PUBLIC_CACHE_HEADERS), 300);
+    }
 
     const cacheKey = page === 1 && limit === 50 ? `reviews:product:${productId}` : `reviews:product:${productId}:p${page}:l${limit}`;
     const cached = await getCachedData<any[]>(cacheKey);
-    if (cached) return apiSuccessSecure(cached, 200, PUBLIC_CACHE_HEADERS);
+    if (cached) return putEdgeCache(request, apiSuccessSecure(cached, 200, PUBLIC_CACHE_HEADERS), 300);
 
-    const supabase = await createServerSupabaseClient();
+    const supabase = createPublicSupabaseClient();
     const { data, error } = await supabase
       .from('reviews')
       .select(`${REVIEW_COLS}, user:profiles(id, username, full_name, avatar_url, headline, karma_points, is_maker)`)
@@ -57,7 +64,7 @@ export async function GET(request: NextRequest) {
 
     const list = data || [];
     await setCachedData(cacheKey, list, 300);
-    return apiSuccessSecure(list, 200, PUBLIC_CACHE_HEADERS);
+    return putEdgeCache(request, apiSuccessSecure(list, 200, PUBLIC_CACHE_HEADERS), 300);
   } catch (error: any) {
     return apiFailure(error?.message || 'Failed to fetch reviews', 500);
   }

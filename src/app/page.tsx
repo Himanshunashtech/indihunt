@@ -2,12 +2,13 @@ import {
   getHomeProductsDirect, 
   getHomeThreadsDirect, 
   getHomeBillboardsDirect,
+} from "@/lib/db/products-server";
+import { compareProductsForRanking, getISTStartOfDay } from "@/lib/ranking";
+import { getProductSlug } from "@/lib/slug";
+import { 
   DEFAULT_BILLBOARDS,
   getTopHuntersData, 
   getPromotedProducts, 
-  getProductSlug, 
-  compareProductsForRanking, 
-  getISTStartOfDay, 
   Product,
   BillboardAd
 } from "@/lib/supabase";

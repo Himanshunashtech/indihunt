@@ -1,0 +1,13 @@
+<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 64 64" fill="none">
+  <defs>
+    <linearGradient id="indihunt-bg" x1="0" y1="0" x2="64" y2="64" gradientUnits="userSpaceOnUse">
+      <stop offset="0%" stop-color="#FF6154" />
+      <stop offset="100%" stop-color="#F97316" />
+    </linearGradient>
+  </defs>
+  <rect width="64" height="64" rx="16" fill="url(#indihunt-bg)" />
+  <path
+    d="M20 18h8v28h-8V18zm14 0h8v10.5c2.2-1.8 4.8-2.7 7.6-2.7 5.7 0 9.4 3.8 9.4 10.1V46h-8V37c0-3-1.4-4.7-4-4.7-2.7 0-5 1.8-5 5.1V46h-8V18z"
+    fill="#FFFFFF"
+  />
+</svg>

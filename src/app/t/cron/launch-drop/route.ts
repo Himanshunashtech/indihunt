@@ -2,7 +2,7 @@ import { NextRequest } from "next/server";
 import { createAdminSupabaseClient } from "@/lib/supabase/admin";
 import { createServerSupabaseClient } from "@/lib/supabase/server";
 import { apiSuccessSecure, apiFailure } from "@/lib/api/response";
-import { evaluateFeaturing } from "@/lib/supabase";
+import { evaluateFeaturing } from "@/lib/scoring";
 import { bumpFeedVersion } from "@/lib/cache";
 import { invalidateCachePattern } from "@/lib/redis";
 import { broadcastLiveEvent } from "@/lib/sseBroadcaster";

@@ -1,9 +1,7 @@
 import { notFound, permanentRedirect } from "next/navigation";
-import {
-  getProductSlug,
-  getProductRankServerDirect,
-  type Product,
-} from "@/lib/supabase";
+import { getProductSlug } from "@/lib/slug";
+import { getProductRankServerDirect } from "@/lib/db/products-server";
+import type { Product } from "@/types";
 import { getProductCached } from "@/lib/product-cache";
 import ProductDetailPageClient from "./ProductDetailPageClient";
 

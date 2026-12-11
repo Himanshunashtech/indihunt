@@ -2,16 +2,20 @@ import { NextRequest } from 'next/server';
 import { createServerSupabaseClient } from '@/lib/supabase/server';
 import { getCachedData, setCachedData } from '@/lib/redis';
 import { apiSuccessSecure, apiFailure, PUBLIC_CACHE_HEADERS } from '@/lib/api/response';
+import { matchEdgeCache, putEdgeCache } from '@/lib/edge-cache';
 
 export const dynamic = 'force-dynamic';
 
-export async function GET(_request: NextRequest) {
+export async function GET(request: NextRequest) {
   try {
+    const edgeHit = await matchEdgeCache(request);
+    if (edgeHit) return edgeHit;
+
     const cacheKey = 'redis_stats_pulse_v2';
     const cachedStats = await getCachedData<any>(cacheKey);
 
     if (cachedStats) {
-      return apiSuccessSecure(cachedStats, 200, PUBLIC_CACHE_HEADERS);
+      return putEdgeCache(request, apiSuccessSecure(cachedStats, 200, PUBLIC_CACHE_HEADERS), 300);
     }
 
     const supabase = await createServerSupabaseClient();
@@ -58,7 +62,7 @@ export async function GET(_request: NextRequest) {
 
     await setCachedData(cacheKey, resultStats, 600);
 
-    return apiSuccessSecure(resultStats, 200, PUBLIC_CACHE_HEADERS);
+    return putEdgeCache(request, apiSuccessSecure(resultStats, 200, PUBLIC_CACHE_HEADERS), 300);
   } catch (error: any) {
     return apiFailure(error?.message || 'Failed to fetch pulse stats', 500);
   }

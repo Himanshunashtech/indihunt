@@ -1,9 +1,10 @@
 import { NextRequest } from 'next/server';
 import { createAdminSupabaseClient } from '@/lib/supabase/admin';
-import { createServerSupabaseClient } from '@/lib/supabase/server';
+import { createServerSupabaseClient, createPublicSupabaseClient } from '@/lib/supabase/server';
 import { BillboardAd } from '@/types';
 import { getCachedData, setCachedData, redis, invalidateCache } from '@/lib/redis';
 import { apiSuccessSecure, apiFailure, PUBLIC_CACHE_HEADERS } from '@/lib/api/response';
+import { matchEdgeCache, putEdgeCache } from '@/lib/edge-cache';
 
 export const dynamic = 'force-dynamic';
 
@@ -46,6 +47,11 @@ export async function GET(request: NextRequest) {
     const lastSeenId = searchParams.get('lastSeenId');
     const adminMode = searchParams.get('admin') === 'true';
 
+    if (!adminMode && !sessionId && !lastSeenId) {
+      const edgeHit = await matchEdgeCache(request);
+      if (edgeHit) return edgeHit;
+    }
+
     if (adminMode) {
       const { error: adminErr } = await requireAdmin();
       if (adminErr) return adminErr;
@@ -59,7 +65,7 @@ export async function GET(request: NextRequest) {
       ads = cached;
     } else {
       try {
-        const supabase = await createServerSupabaseClient();
+        const supabase = adminMode ? await createServerSupabaseClient() : createPublicSupabaseClient();
         let query = supabase
           .from('billboard_ads')
           .select('id, title, image_url, destination_url, is_active, views_count, clicks_count, created_at')
@@ -117,7 +123,10 @@ export async function GET(request: NextRequest) {
       } catch (e) { }
     }
 
-    return apiSuccessSecure({ ads: shuffled }, 200, PUBLIC_CACHE_HEADERS);
+    const resp = apiSuccessSecure({ ads: shuffled }, 200, PUBLIC_CACHE_HEADERS);
+    return (!adminMode && !sessionId && !lastSeenId)
+      ? putEdgeCache(request, resp, 300)
+      : resp;
   } catch (err: any) {
     return apiFailure(err?.message || 'Failed to fetch billboards', 500);
   }

@@ -1,10 +1,10 @@
 import { NextRequest } from 'next/server';
-import { createServerSupabaseClient } from '@/lib/supabase/server';
+import { createServerSupabaseClient, createPublicSupabaseClient } from '@/lib/supabase/server';
 import { getCachedData, setCachedData, invalidateCache, invalidateCachePattern } from '@/lib/redis';
 import { cached, bumpFeedVersion, getFeedVersion } from '@/lib/cache';
 import { apiSuccessSecure, apiFailure, PUBLIC_CACHE_HEADERS } from '@/lib/api/response';
-import { checkContentViolation } from '@/lib/supabase';
 import { CATEGORY_REGISTRY } from '@/lib/categoryMatcher';
+import { matchEdgeCache, putEdgeCache } from '@/lib/edge-cache';
 
 export const dynamic = 'force-dynamic';
 
@@ -31,7 +31,7 @@ function normalizeUrl(raw: string): string {
 }
 
 async function fetchFeed({ category, makerId, cursor, limit }: { category?: string | null; makerId?: string | null; cursor?: string | null; limit: number }) {
-  const supabase = await createServerSupabaseClient();
+  const supabase = createPublicSupabaseClient();
   let query = supabase
     .from('products')
     .select(LIST_COLS)
@@ -56,6 +56,9 @@ async function fetchFeed({ category, makerId, cursor, limit }: { category?: stri
 
 export async function GET(request: NextRequest) {
   try {
+    const edgeHit = await matchEdgeCache(request);
+    if (edgeHit) return edgeHit;
+
     const { searchParams } = new URL(request.url);
     const userId = searchParams.get('userId');
     const category = searchParams.get('category');
@@ -86,7 +89,7 @@ export async function GET(request: NextRequest) {
       const products = await cached<any[]>(cacheKey, 60, () => fetchFeed({ category, cursor, limit }));
 
       if (!userId) {
-        return apiSuccessSecure(products, 200, PUBLIC_CACHE_HEADERS);
+        return putEdgeCache(request, apiSuccessSecure(products, 200, PUBLIC_CACHE_HEADERS), 120);
       }
 
       // If authenticated user requested feed, augment with cached user upvotes
@@ -111,8 +114,84 @@ export async function GET(request: NextRequest) {
       return apiSuccessSecure(userProducts, 200, { 'Cache-Control': 'private, no-store, max-age=0' });
     }
 
-    // 2. Direct search, filtered, or paginated queries
-    const supabase = await createServerSupabaseClient();
+    const hasAuthCookie = request.cookies
+      .getAll()
+      .some((c) => c.name.startsWith('sb-') || c.name.includes('auth-token') || c.name.includes('access_token'));
+
+    // 1.5 Cached public paginated / sorted / date-filtered / maker-filtered queries (no search/checkUrl/auth)
+    const isCacheablePublicQuery = !userId && !hasAuthCookie && !queryStr && !checkUrl && !full;
+    if (isCacheablePublicQuery) {
+      const v = await getFeedVersion();
+      const qKey = `feed:v${v}:q:cat:${category ?? 'all'}:m:${makerId ?? ''}:sd:${startDate ?? ''}:ed:${endDate ?? ''}:s:${sortParam ?? ''}:p:${pageParam}:c:${cursor ?? ''}:l:${limit}`;
+      const cachedResult = await cached<{ products: any[]; totalCount?: number }>(qKey, 120, async () => {
+        const pubSupabase = createPublicSupabaseClient();
+        let q = pubSupabase
+          .from('products')
+          .select(LIST_COLS, isPaginated ? { count: 'estimated' } : undefined)
+          .eq('is_deleted', false);
+
+        if (startDate) q = q.gte('created_at', startDate);
+        if (endDate) q = q.lte('created_at', endDate);
+
+        if (sortParam === 'upvotes') {
+          q = q
+            .order('upvotes_count', { ascending: false })
+            .order('created_at', { ascending: false })
+            .order('id', { ascending: true });
+        } else {
+          q = q.order('created_at', { ascending: false }).order('id', { ascending: true });
+        }
+
+        q = isPaginated ? q.range(from, to) : q.limit(limit);
+        if (cursor) q = q.lt('created_at', cursor);
+        if (makerId) q = q.eq('maker_id', makerId);
+        if (category && category !== 'all' && category !== 'All Categories') {
+          const slugKey = category.toLowerCase().replace(/[^a-z0-9]+/g, '-');
+          const catMeta = CATEGORY_REGISTRY[slugKey] ||
+            Object.values(CATEGORY_REGISTRY).find(c => c.name.toLowerCase() === category.toLowerCase() || c.slug === slugKey);
+          const aliases = catMeta ? Array.from(new Set([category, catMeta.name, catMeta.slug, ...catMeta.aliases])) : [category];
+          const orClauses: string[] = [];
+          aliases.slice(0, 8).forEach(a => {
+            if (!a) return;
+            orClauses.push(`tags.cs.{${a}}`);
+            if (a.toLowerCase() !== a) orClauses.push(`tags.cs.{${a.toLowerCase()}}`);
+            const cap = a.charAt(0).toUpperCase() + a.slice(1);
+            if (cap !== a && cap !== a.toLowerCase()) orClauses.push(`tags.cs.{${cap}}`);
+          });
+          if (orClauses.length > 0) q = q.or(orClauses.join(','));
+          else q = q.contains('tags', [category]);
+        }
+
+        const { data: qData, count: qCount, error: qError } = await q;
+        if (qError) throw qError;
+
+        const nowTs = new Date();
+        const normalizedProds = (qData || []).map((p: any) => ({
+          ...(p.status === 'scheduled' && p.scheduled_for && new Date(p.scheduled_for) <= nowTs
+            ? { ...p, status: 'live' }
+            : p),
+          has_upvoted: false,
+        }));
+        return { products: normalizedProds, totalCount: qCount ?? normalizedProds.length };
+      });
+
+      if (isPaginated) {
+        return putEdgeCache(
+          request,
+          apiSuccessSecure({
+            products: cachedResult.products,
+            totalCount: cachedResult.totalCount ?? cachedResult.products.length,
+            page,
+            limit,
+          }, 200, PUBLIC_CACHE_HEADERS),
+          120
+        );
+      }
+      return putEdgeCache(request, apiSuccessSecure(cachedResult.products, 200, PUBLIC_CACHE_HEADERS), 120);
+    }
+
+    // 2. Direct search, filtered, or authenticated queries
+    const supabase = (userId || hasAuthCookie) ? await createServerSupabaseClient() : createPublicSupabaseClient();
     const selectCols = checkUrl ? 'id, name, website_url, is_deleted' : (full ? FULL_COLS : LIST_COLS);
     let query = supabase
       .from('products')
@@ -173,31 +252,11 @@ export async function GET(request: NextRequest) {
     } else if (queryStr) {
       const q = queryStr.replace(/[%,()*\\]/g, ' ').trim();
       if (q) {
-        query = query.textSearch('search_vector', q, { type: 'websearch' });
+        query = query.or(`name.ilike.%${q}%,tagline.ilike.%${q}%,description.ilike.%${q}%`);
       }
     }
 
-    let { data, count, error } = await query;
-    if (error && queryStr && (error.code === '42703' || error.message?.includes('search_vector'))) {
-      const q = queryStr.replace(/[%,()*\\]/g, ' ').trim();
-      let fbQuery = supabase
-        .from('products')
-        .select(selectCols, isPaginated ? { count: 'estimated' } : undefined)
-        .eq('is_deleted', false);
-      if (startDate) fbQuery = fbQuery.gte('created_at', startDate);
-      if (endDate) fbQuery = fbQuery.lte('created_at', endDate);
-      fbQuery = sortParam === 'upvotes'
-        ? fbQuery.order('upvotes_count', { ascending: false }).order('created_at', { ascending: false }).order('id', { ascending: true })
-        : fbQuery.order('created_at', { ascending: false }).order('id', { ascending: true });
-      fbQuery = isPaginated ? fbQuery.range(from, to) : fbQuery.limit(limit);
-      if (cursor) fbQuery = fbQuery.lt('created_at', cursor);
-      if (makerId) fbQuery = fbQuery.eq('maker_id', makerId);
-      if (q) fbQuery = fbQuery.or(`name.ilike.%${q}%,tagline.ilike.%${q}%,description.ilike.%${q}%`);
-      const fbRes = await fbQuery;
-      data = fbRes.data;
-      count = fbRes.count;
-      error = fbRes.error;
-    }
+    const { data, count, error } = await query;
     if (error) {
       console.error('[GET /t/products]', error.message);
       return apiFailure(error.message, 500);
@@ -209,9 +268,9 @@ export async function GET(request: NextRequest) {
         : p
     );
 
-    // Resolve authenticated user's upvotes via targeted batch lookup
+    // Resolve authenticated user's upvotes via targeted batch lookup (only when auth cookie exists)
     let effectiveReqUserId = userId;
-    if (!effectiveReqUserId) {
+    if (!effectiveReqUserId && hasAuthCookie) {
       const { data: authData } = await supabase.auth.getUser().catch(() => ({ data: { user: null } }));
       effectiveReqUserId = authData?.user?.id || null;
     }
@@ -241,15 +300,17 @@ export async function GET(request: NextRequest) {
       : { 'Cache-Control': 'private, no-store, max-age=0' };
 
     if (isPaginated) {
-      return apiSuccessSecure({
+      const resp = apiSuccessSecure({
         products,
         totalCount: count ?? products.length,
         page,
         limit,
       }, 200, cacheHeaders);
+      return !effectiveReqUserId ? putEdgeCache(request, resp, 120) : resp;
     }
 
-    return apiSuccessSecure(products, 200, cacheHeaders);
+    const resp = apiSuccessSecure(products, 200, cacheHeaders);
+    return !effectiveReqUserId ? putEdgeCache(request, resp, 120) : resp;
   } catch (error: any) {
     return apiFailure(error?.message || 'Failed to fetch products', 500);
   }
@@ -275,6 +336,7 @@ export async function POST(request: NextRequest) {
       return apiFailure('Missing required fields (name, tagline, website_url)', 400);
     }
 
+    const { checkContentViolation } = await import('@/lib/supabase');
     const nameV = checkContentViolation(name);
     if (nameV.hasViolation) return apiFailure(nameV.message || 'Content violation in product name', 400);
 
@@ -309,13 +371,44 @@ export async function POST(request: NextRequest) {
       }
     }
 
+function getTomorrowIstMidnight(): Date {
+  const IST_OFFSET_MS = 5.5 * 60 * 60 * 1000;
+  const istNow = new Date(Date.now() + IST_OFFSET_MS);
+  const tomorrowUtcMs =
+    Date.UTC(istNow.getUTCFullYear(), istNow.getUTCMonth(), istNow.getUTCDate() + 1, 0, 0, 0) -
+    IST_OFFSET_MS;
+  return new Date(tomorrowUtcMs);
+}
+
     const worked_on_launch = body.worked_on_launch !== undefined
       ? Boolean(body.worked_on_launch)
       : (body.workedOnLaunch !== undefined ? Boolean(body.workedOnLaunch) : true);
 
-    const isScheduled = Boolean(
-      status === 'scheduled' || (scheduled_for && new Date(scheduled_for) > new Date())
-    );
+    const { data: callerProfile } = await supabase
+      .from('profiles')
+      .select('role')
+      .eq('id', user.id)
+      .maybeSingle();
+    const isAdmin = callerProfile?.role === 'admin';
+
+    const tomorrowIstMidnight = getTomorrowIstMidnight();
+    let finalStatus: string;
+    let finalScheduledFor: string | null = scheduled_for || null;
+
+    if (isAdmin && status) {
+      finalStatus = status;
+    } else if (status === 'draft') {
+      finalStatus = 'draft';
+    } else {
+      // Non-admin launches must be scheduled for Tomorrow 00:00 IST or later (never instant live today)
+      const parsedScheduled = finalScheduledFor ? new Date(finalScheduledFor) : null;
+      if (!parsedScheduled || Number.isNaN(parsedScheduled.getTime()) || parsedScheduled < tomorrowIstMidnight) {
+        finalScheduledFor = tomorrowIstMidnight.toISOString();
+      }
+      finalStatus = 'scheduled';
+    }
+
+    const isScheduled = finalStatus === 'scheduled';
     const initialUpvotes = isScheduled ? 0 : 1;
 
     const { data: newProduct, error } = await supabase
@@ -346,8 +439,8 @@ export async function POST(request: NextRequest) {
         tags: tags || ['SaaS'],
         upvotes_count: initialUpvotes,
         comments_count: 0,
-        scheduled_for: scheduled_for || null,
-        status: status || (isScheduled ? 'scheduled' : 'live')
+        scheduled_for: finalScheduledFor,
+        status: finalStatus
       })
       .select('*, maker:profiles!maker_id(id, username, full_name, avatar_url, bio, headline, website, twitter_url, karma_points, streak_count, is_maker)')
       .single();

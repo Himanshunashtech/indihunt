@@ -9,6 +9,10 @@ import {
   invalidateCachePattern as invalidateRedisPattern
 } from '@/lib/redis';
 import { CATEGORY_REGISTRY, isProductInCategory } from '@/lib/categoryMatcher';
+import {
+  getISTStartOfDay,
+  compareProductsForRanking,
+} from './ranking';
 export type {
   Profile,
   Product,
@@ -106,7 +110,7 @@ const MAX_CLIENT_CACHE_ENTRIES = 250;
 const MEMORY_CACHE_TTL = 10 * 60 * 1000; // 10 minutes TTL in memory
 const PERSIST_CACHE_TTL = 60 * 60 * 1000; // 60 minutes TTL in localStorage
 
-const PROFILE_PUBLIC_COLS = 'id, username, full_name, avatar_url, bio, website, github_url, linkedin_url, twitter_url, is_maker, location, headline, karma_points, followers_count, is_verified, streak_count, created_at, tech_stack, is_deactivated, indie_page_enabled, indie_page_theme, indie_page_font, monthly_revenue, onboarding_completed';
+const PROFILE_PUBLIC_COLS = 'id, username, full_name, avatar_url, bio, website, github_url, linkedin_url, twitter_url, is_maker, location, headline, karma_points, followers_count, is_verified, streak_count, created_at, is_deactivated, indie_page_enabled, indie_page_theme, indie_page_font, monthly_revenue, onboarding_completed';
 const THREAD_COLS = 'id, title, body, user_id, category, upvotes_count, comments_count, created_at, product_id, slug';
 const COMMENT_COLS = 'id, product_id, thread_id, user_id, parent_id, body, created_at, upvotes_count';
 const REVIEW_COLS = 'id, product_id, user_id, rating, body, created_at, easy_to_use, customizable, reliable, value_for_money, pros, cons, helpful_votes, views, alternatives_vs';
@@ -454,7 +458,7 @@ export async function checkProductUrlExists(
           };
         }
       }
-    } catch {}
+    } catch { }
   }
 
   // 3. Fallback: check local storage & mock products
@@ -484,152 +488,12 @@ export async function checkProductUrlExists(
   return { exists: false };
 }
 
-export function calculateQualityScore(product: Partial<Product>, maker?: Profile): number {
-  let score = 0;
-
-  // Working website: 20 pts
-  if (product.website_url && product.website_url.trim().length > 0 && !product.website_url.includes("placeholder") && !product.website_url.includes("example.com")) {
-    score += 20;
-  }
-
-  // Logo uploaded: 10 pts
-  if (product.logo_url && product.logo_url.trim().length > 0 && !product.logo_url.includes("placeholder")) {
-    score += 10;
-  }
-
-  // 3+ screenshots: 15 pts
-  if (product.screenshots && product.screenshots.length >= 3) {
-    score += 15;
-  }
-
-  // Demo video: 10 pts
-  if (product.video_url && product.video_url.trim().length > 0) {
-    score += 10;
-  }
-
-  // Good description: 15 pts (if >= 200 chars)
-  if (product.description && product.description.trim().length >= 200) {
-    score += 15;
-  }
-
-  // Verified maker profile: 10 pts
-  if (maker && (maker.is_verified || maker.id === 'user-1' || maker.id === 'user-2')) {
-    score += 10;
-  }
-
-  // Social links: 5 pts
-  if (product.twitter_url || product.facebook_url || product.instagram_url || product.linkedin_url || product.github_url) {
-    score += 5;
-  }
-
-  // Complete tags/categories: 5 pts
-  if (product.tags && product.tags.length > 0) {
-    score += 5;
-  }
-
-  // Fast website (optional): 10 pts
-  if (product.website_url && !product.website_url.includes("broken")) {
-    score += 10;
-  }
-
-  return score;
-}
-
-export function calculateEngagementScore(product: Partial<Product>, commentsCount = 0): number {
-  const upvotes = product.upvotes_count || 0;
-  const comments = commentsCount || product.comments_count || 0;
-  const bookmarks = (product as any).bookmarks_count || 0;
-  const views = (product as any).views_count || (product as any).views || 0;
-
-  return (upvotes * 3) + (comments * 5) + (bookmarks * 2) + Math.floor(views / 20);
-}
-
-export function checkFeaturedEligibility(product: Partial<Product>, maker?: Profile): boolean {
-  // Website/demo link works
-  const hasWebsite = product.website_url && product.website_url.trim().length > 0 && !product.website_url.includes("broken");
-  // Logo uploaded
-  const hasLogo = product.logo_url && product.logo_url.trim().length > 0;
-  // At least 3 screenshots or a demo video
-  const hasScreenshotsOrVideo = (product.screenshots && product.screenshots.length >= 3) || (product.video_url && product.video_url.trim().length > 0);
-  // Description is at least 200 characters
-  const hasGoodDesc = product.description && product.description.trim().length >= 200;
-  // Tagline is present
-  const hasTagline = product.tagline && product.tagline.trim().length > 0;
-  // Product category selected
-  const hasCategory = (product.tags && product.tags.length > 0);
-  // Maker profile completed (headline / full_name / username present)
-  const isMakerProfileComplete = !!(maker && maker.full_name && maker.username && maker.headline);
-  // Product is publicly accessible (status is not draft)
-  const isPublic = product.status !== 'draft';
-
-  return !!(hasWebsite && hasLogo && hasScreenshotsOrVideo && hasGoodDesc && hasTagline && hasCategory && isMakerProfileComplete && isPublic);
-}
-
-export function evaluateFeaturing(product: Product, commentsCount = 0, makerProfile?: Profile): {
-  featured: boolean;
-  quality_score: number;
-  engagement_score: number;
-  featured_at?: string;
-} {
-  const maker = makerProfile || product.maker;
-  const quality = calculateQualityScore(product, maker);
-  const engagement = calculateEngagementScore(product, commentsCount);
-
-  // Products that should never be featured: spam, broken website, etc.
-  if (product.never_feature || (product.website_url && product.website_url.includes("broken"))) {
-    return { featured: false, quality_score: quality, engagement_score: engagement };
-  }
-
-  // Admin Manual Pick override
-  if (product.editor_pick) {
-    return {
-      featured: true,
-      quality_score: quality,
-      engagement_score: engagement,
-      featured_at: product.featured_at || new Date().toISOString()
-    };
-  }
-
-  // Check Featured Eligibility checklist
-  const isEligible = checkFeaturedEligibility(product, maker);
-  if (!isEligible) {
-    return { featured: false, quality_score: quality, engagement_score: engagement };
-  }
-
-  // Check 12-hour window rule:
-  const launchDate = product.scheduled_for ? new Date(product.scheduled_for) : new Date(product.created_at || new Date());
-  const now = new Date();
-  const diffHours = (now.getTime() - launchDate.getTime()) / (1000 * 60 * 60);
-
-  // Auto rules:
-  // - Quality Score >= 80
-  // - At least 20 upvotes
-  // - At least 5 comments
-  // - No reports for spam (handled via never_feature / spam report counts if any)
-  // - Less than 30 days old
-  // - MUST achieve this within 12 hours of launch.
-  const meetsAutoRules = quality >= 80 &&
-    (product.upvotes_count || 0) >= 20 &&
-    (commentsCount || product.comments_count || 0) >= 5 &&
-    diffHours < 30 * 24; // Less than 30 days old
-
-  // If they meet auto rules and are within 12 hours of launch, auto-feature.
-  // Or, if they were already featured (product.featured is true) and are still less than 30 days old.
-  let isFeatured = false;
-  if (meetsAutoRules && diffHours <= 12) {
-    isFeatured = true;
-  } else if (product.featured && diffHours < 30 * 24) {
-    // Retain featuring if already featured before 12 hour window expired
-    isFeatured = true;
-  }
-
-  return {
-    featured: isFeatured,
-    quality_score: quality,
-    engagement_score: engagement,
-    featured_at: isFeatured ? (product.featured_at || new Date().toISOString()) : undefined
-  };
-}
+export {
+  calculateQualityScore,
+  calculateEngagementScore,
+  checkFeaturedEligibility,
+  evaluateFeaturing,
+} from './scoring';
 
 export async function featureProduct(productId: string, action: 'feature' | 'unfeature'): Promise<boolean> {
   clearCache();
@@ -704,12 +568,7 @@ export function isProductLaunched(p?: { status?: string; scheduled_for?: string;
 /**
  * Calculates start of day in Indian Standard Time (IST, UTC+5:30)
  */
-export function getISTStartOfDay(date: Date = new Date()): Date {
-  const IST_OFFSET_MS = 5.5 * 60 * 60 * 1000;
-  const istNow = new Date(date.getTime() + IST_OFFSET_MS);
-  const istDateStr = istNow.toISOString().split('T')[0];
-  return new Date(new Date(`${istDateStr}T00:00:00.000Z`).getTime() - IST_OFFSET_MS);
-}
+export { getISTStartOfDay } from './ranking';
 
 /**
  * Checks if the current time falls within the daily Indian Pre-Launch Window:
@@ -796,18 +655,9 @@ async function getProductsRaw(currentUserId?: string): Promise<Product[]> {
               else if (p.has_upvoted === false) votedSet.delete(p.id);
             });
             localStorage.setItem(`indihunt_product_upvotes_${currentUserId}`, JSON.stringify(Array.from(votedSet)));
-          } catch (e) {}
+          } catch (e) { }
         }
         return res.data;
-      }
-    } catch { }
-  }
-
-  if (supabase) {
-    try {
-      const dbProds = await getHomeProductsDirect(300);
-      if (dbProds && dbProds.length > 0) {
-        return dbProds;
       }
     } catch { }
   }
@@ -865,7 +715,7 @@ export async function getPaginatedProducts(
               else if (p.has_upvoted === false) votedSet.delete(p.id);
             });
             localStorage.setItem(`indihunt_product_upvotes_${currentUserId}`, JSON.stringify(Array.from(votedSet)));
-          } catch {}
+          } catch { }
         }
 
         return {
@@ -875,16 +725,26 @@ export async function getPaginatedProducts(
           limit,
         };
       }
-    } catch {}
+    } catch { }
   }
 
   // 2. Direct Supabase query fallback
   if (supabase) {
+    const serverCacheKey = (typeof window === 'undefined' && !currentUserId && !search)
+      ? `public_paginated_p:${page}:l:${limit}:s:${sort}:c:${category}:sd:${startDate || ''}:ed:${endDate || ''}`
+      : '';
+    if (serverCacheKey) {
+      const cachedPage = await getRedisCache<PaginatedProductsResult>(serverCacheKey);
+      if (cachedPage && Array.isArray(cachedPage.products)) {
+        return cachedPage;
+      }
+    }
+
     try {
       const from = (page - 1) * limit;
       const to = from + limit - 1;
 
-      const buildProductsQuery = (useFts: boolean) => {
+      const buildProductsQuery = () => {
         let query = supabase!
           .from('products')
           .select(
@@ -903,7 +763,7 @@ export async function getPaginatedProducts(
         if (category && category !== 'all' && category !== 'All Categories') {
           const slugKey = category.toLowerCase().replace(/[^a-z0-9]+/g, '-');
           const catMeta = CATEGORY_REGISTRY[slugKey] ||
-                          Object.values(CATEGORY_REGISTRY).find(c => c.name.toLowerCase() === category.toLowerCase() || c.slug === slugKey);
+            Object.values(CATEGORY_REGISTRY).find(c => c.name.toLowerCase() === category.toLowerCase() || c.slug === slugKey);
 
           const aliases = catMeta ? Array.from(new Set([category, catMeta.name, catMeta.slug, ...catMeta.aliases])) : [category];
 
@@ -926,11 +786,7 @@ export async function getPaginatedProducts(
         if (search) {
           const q = search.replace(/[,()*\\]/g, ' ').replace(/%/g, ' ').trim();
           if (q) {
-            if (useFts) {
-              query = query.textSearch('search_vector', q, { type: 'websearch' });
-            } else {
-              query = query.or(`name.ilike.%${q}%,tagline.ilike.%${q}%,description.ilike.%${q}%`);
-            }
+            query = query.or(`name.ilike.%${q}%,tagline.ilike.%${q}%,description.ilike.%${q}%`);
           }
         }
 
@@ -946,10 +802,7 @@ export async function getPaginatedProducts(
         return query.range(from, to);
       };
 
-      let { data, count, error } = await buildProductsQuery(true);
-      if (error && search && (error.code === '42703' || /search_vector/i.test(error.message || ''))) {
-        ({ data, count, error } = await buildProductsQuery(false));
-      }
+      const { data, count, error } = await buildProductsQuery();
       if (!error && data) {
         const now = new Date();
         const prods = data.map((p: any) =>
@@ -958,14 +811,18 @@ export async function getPaginatedProducts(
             : p
         ) as Product[];
 
-        return {
+        const result: PaginatedProductsResult = {
           products: prods,
           totalCount: count ?? prods.length,
           page,
           limit,
         };
+        if (serverCacheKey) {
+          setRedisCache(serverCacheKey, result, 300).catch(() => { });
+        }
+        return result;
       }
-    } catch {}
+    } catch { }
   }
 
   // 3. localStorage / cached products fallback
@@ -1037,7 +894,7 @@ export async function toggleUpvote(productId: string, userId: string): Promise<{
           if (hasUpvoted) votedSet.add(resolvedId);
           else votedSet.delete(resolvedId);
           localStorage.setItem(`indihunt_product_upvotes_${userId}`, JSON.stringify(Array.from(votedSet)));
-        } catch (e) {}
+        } catch (e) { }
       }
 
       return { success: true, has_upvoted: hasUpvoted, upvotes_count: upvotesCount, productId: resolvedId };
@@ -1093,7 +950,7 @@ export async function toggleUpvote(productId: string, userId: string): Promise<{
           if (hasUpvoted) votedSet.add(productId);
           else votedSet.delete(productId);
           localStorage.setItem(`indihunt_product_upvotes_${userId}`, JSON.stringify(Array.from(votedSet)));
-        } catch (e) {}
+        } catch (e) { }
       }
 
       return { success: true, has_upvoted: hasUpvoted, upvotes_count: countVal, productId };
@@ -1213,7 +1070,7 @@ async function getCommentsRaw(productId?: string, threadId?: string): Promise<Co
             const slug = getProductSlug(prod.name);
             if (slug) cached = localStorage.getItem(`indihunt_comments_${slug}`);
           }
-        } catch {}
+        } catch { }
       }
     }
 
@@ -1296,7 +1153,7 @@ export async function addComment(productId: string | null, userId: string, body:
               };
               flatten(Array.isArray(parsed) ? parsed : [parsed]);
             }
-          } catch {}
+          } catch { }
 
           const nextFlat = [...existingFlat.filter(c => c.id !== res.data!.id), res.data!];
           localStorage.setItem(k, JSON.stringify(nextFlat));
@@ -1344,7 +1201,7 @@ export async function addComment(productId: string | null, userId: string, body:
           };
           flatten(Array.isArray(parsed) ? parsed : [parsed]);
         }
-      } catch {}
+      } catch { }
 
       const nextFlat = [...existingFlat.filter(c => c.id !== newComment.id), newComment];
       localStorage.setItem(k, JSON.stringify(nextFlat));
@@ -1420,7 +1277,7 @@ export async function submitProduct(product: Omit<Product, 'id' | 'upvotes_count
             }
           }
           window.dispatchEvent(new CustomEvent('ih_scheduled_product_updated', { detail: prodData }));
-        } catch {}
+        } catch { }
       }
       return prodData;
     } else if (res && !res.success) {
@@ -1939,7 +1796,7 @@ async function getProductByIdRaw(id: string, currentUserId?: string): Promise<Pr
           .maybeSingle();
         if (data) return data as Product;
       }
-    } catch {}
+    } catch { }
   }
 
   // 5. LocalStorage Fallback for local offline dev
@@ -2036,6 +1893,11 @@ export const getThreads = getThreadsRaw;
 
 async function getThreadByIdRaw(id: string, currentUserId?: string): Promise<Thread | null> {
   if (supabase && typeof window === 'undefined') {
+    const threadCacheKey = !currentUserId ? `public_thread_detail:${id.toLowerCase().trim()}` : '';
+    if (threadCacheKey) {
+      const cachedThread = await getRedisCache<Thread>(threadCacheKey);
+      if (cachedThread && cachedThread.id) return cachedThread;
+    }
     try {
       const normalized = id.toLowerCase().trim();
       if (UUID_REGEX.test(id)) {
@@ -2044,7 +1906,10 @@ async function getThreadByIdRaw(id: string, currentUserId?: string): Promise<Thr
           .select(`${THREAD_COLS}, user:profiles!user_id(id, username, full_name, avatar_url, headline, is_maker, is_verified)`)
           .eq('id', id)
           .maybeSingle();
-        if (data) return (data as unknown) as Thread;
+        if (data) {
+          if (threadCacheKey) setRedisCache(threadCacheKey, data, 300).catch(() => { });
+          return (data as unknown) as Thread;
+        }
       }
 
       const { data: slugMatched } = await supabase
@@ -2054,7 +1919,9 @@ async function getThreadByIdRaw(id: string, currentUserId?: string): Promise<Thr
         .limit(3);
       if (slugMatched && slugMatched.length > 0) {
         const exact = slugMatched.find((t: any) => getProductSlug(t.title).toLowerCase() === normalized);
-        return ((exact || slugMatched[0]) as unknown) as Thread;
+        const resolved = (exact || slugMatched[0]) as unknown as Thread;
+        if (threadCacheKey) setRedisCache(threadCacheKey, resolved, 300).catch(() => { });
+        return resolved;
       }
 
       const cleanSearch = normalized.replace(/[-_.]+/g, ' ').trim();
@@ -2065,7 +1932,10 @@ async function getThreadByIdRaw(id: string, currentUserId?: string): Promise<Thr
         .limit(10);
       if (titleMatched && titleMatched.length > 0) {
         const exact = titleMatched.find((t: any) => getProductSlug(t.title).toLowerCase() === normalized);
-        if (exact) return (exact as unknown) as Thread;
+        if (exact) {
+          if (threadCacheKey) setRedisCache(threadCacheKey, exact, 300).catch(() => { });
+          return (exact as unknown) as Thread;
+        }
       }
       return null;
     } catch { }
@@ -2515,13 +2385,13 @@ export async function compressImage(
                 scaleFactor -= 0.12;
                 const newW = Math.max(isIcon ? 64 : 400, Math.round(targetWidth * scaleFactor));
                 const newH = Math.max(isIcon ? 64 : 300, Math.round(targetHeight * scaleFactor));
-                
+
                 canvas.width = newW;
                 canvas.height = newH;
                 ctx.imageSmoothingEnabled = true;
                 ctx.imageSmoothingQuality = "high";
                 ctx.drawImage(img, 0, 0, newW, newH);
-                
+
                 quality = isIcon ? 0.85 : 0.75;
                 processBlob();
               } else {
@@ -4028,7 +3898,7 @@ export async function getLaunchInsights(dateStr?: string): Promise<LaunchInsight
   if (typeof window === 'undefined') {
     if (supabase) {
       try {
-        activeProducts = await getHomeProductsDirect(300);
+        activeProducts = await getCachedProducts();
       } catch { }
     }
   } else {
@@ -4545,7 +4415,7 @@ async function getStoriesRaw(search?: string): Promise<Story[]> {
           });
         }
       }
-    } catch {}
+    } catch { }
   }
 
   // 3. Add Mock DEFAULT_STORIES if not already present
@@ -4569,7 +4439,7 @@ async function getStoriesRaw(search?: string): Promise<Story[]> {
   if (typeof window !== 'undefined' && result.length > 0) {
     try {
       localStorage.setItem('indihunt_stories', JSON.stringify(result));
-    } catch {}
+    } catch { }
   }
 
   return result;
@@ -4740,39 +4610,7 @@ export async function addStoryComment(storyId: string, userId: string, body: str
   return null;
 }
 
-export function checkContentViolation(text: string): { hasViolation: boolean; message?: string } {
-  if (!text) return { hasViolation: false };
-
-  // Link detection patterns
-  const linkRegex = /(https?:\/\/[^\s]+|www\.[^\s]+|\.com\b|\.net\b|\.org\b|\.io\b|\.co\b)/i;
-
-  // Advertising/spam keywords
-  const spamKeywords = [
-    'buy now', 'discount code', 'promo code', 'special offer', 'limited offer',
-    'get rich', 'earn money', 'cryptocurrency investment', 'click here',
-    'visit my website', 'visit our site', 'free giveaway', 'make money fast',
-    'subscribe to', 'check out my channel'
-  ];
-
-  if (linkRegex.test(text)) {
-    return {
-      hasViolation: true,
-      message: "Community Guidelines Violation: Links or external website references are not allowed in comments or discussion replies."
-    };
-  }
-
-  const lowercaseText = text.toLowerCase();
-  for (const kw of spamKeywords) {
-    if (lowercaseText.includes(kw)) {
-      return {
-        hasViolation: true,
-        message: `Community Guidelines Violation: Your message contains promotional phrasing ("${kw}") which resembles advertising. Advertisements are not allowed.`
-      };
-    }
-  }
-
-  return { hasViolation: false };
-}
+export { checkContentViolation } from './moderation';
 
 export const MOCK_NEWS: NewsItem[] = [
   {
@@ -5033,7 +4871,7 @@ export function getCachedStories(search?: string): Story[] {
           });
         }
       }
-    } catch {}
+    } catch { }
   }
 
   DEFAULT_STORIES.forEach(s => {
@@ -5244,10 +5082,26 @@ export async function getActiveAdsPool(excludeProductId?: string): Promise<AdCam
     !(c.target_impressions && (c.delivered_impressions || 0) >= c.target_impressions) &&
     (!excludeProductId || c.product_id !== excludeProductId));
 
+  if (typeof window !== 'undefined') {
+    const clientCached = getCachedData('active_ads_pool');
+    if (Array.isArray(clientCached) && clientCached.length > 0) return valid(clientCached);
+  }
+
   const cached = await getRedisCache<AdCampaign[]>(key);
   if (Array.isArray(cached) && cached.length > 0) return valid(cached);
 
-  // 1. Direct Supabase query when available
+  // 1. Fetch via API endpoint first on browser to leverage Cloudflare Edge Cache & Redis
+  if (typeof window !== 'undefined') {
+    try {
+      const res = await secureApiFetch<AdCampaign[]>('/t/ads/campaigns?all=true');
+      if (res && res.success && Array.isArray(res.data) && res.data.length > 0) {
+        setCachedData('active_ads_pool', res.data);
+        return valid(res.data);
+      }
+    } catch { }
+  }
+
+  // 2. Direct Supabase query when available
   if (supabase) {
     try {
       const { data: dbAds, error } = await supabase
@@ -5255,20 +5109,12 @@ export async function getActiveAdsPool(excludeProductId?: string): Promise<AdCam
         .select('*')
         .eq('status', 'active');
       if (!error && dbAds && dbAds.length > 0) {
-        setRedisCache(key, dbAds, 120).catch(() => {});
+        if (typeof window !== 'undefined') setCachedData('active_ads_pool', dbAds);
+        setRedisCache(key, dbAds, 120).catch(() => { });
         return valid(dbAds as AdCampaign[]);
       }
-    } catch {}
+    } catch { }
   }
-
-  // 2. Fetch via API endpoint
-  try {
-    const res = await secureApiFetch<AdCampaign[]>('/t/ads/campaigns?all=true');
-    if (res && res.success && Array.isArray(res.data) && res.data.length > 0) {
-      setRedisCache(key, res.data, 120).catch(() => {});
-      return valid(res.data);
-    }
-  } catch {}
 
   // 3. Fallback to localStorage
   if (typeof window !== 'undefined') {
@@ -5316,19 +5162,32 @@ export async function getPromotedProducts(existingProducts?: Product[]): Promise
     .filter((id): id is string => Boolean(id && !productMap.has(id)));
 
   if (missingProductIds.length > 0 && supabase) {
-    try {
-      const { data: missingProducts } = await supabase
-        .from('products')
-        .select('id,name,tagline,logo_url,website_url,tags,status,scheduled_for,created_at,upvotes_count,comments_count,quality_score,featured,featured_at,editor_pick,never_feature,country,pricing_type,is_open_source,is_deleted,maker_id,worked_on_launch,maker:profiles!maker_id(id,username,full_name,avatar_url,headline,is_maker,is_verified)')
-        .in('id', missingProductIds);
+    const missingKey = `public_promoted_missing:${missingProductIds.slice().sort().join(',')}`;
+    const clientCachedMissing = typeof window !== 'undefined' ? getCachedData(missingKey) : null;
+    const cachedMissing = Array.isArray(clientCachedMissing) && clientCachedMissing.length > 0
+      ? clientCachedMissing
+      : await getRedisCache<Product[]>(missingKey);
+    if (Array.isArray(cachedMissing) && cachedMissing.length > 0) {
+      cachedMissing.forEach((p: any) => {
+        productMap.set(p.id, p as Product);
+      });
+    } else {
+      try {
+        const { data: missingProducts } = await supabase
+          .from('products')
+          .select('id,name,tagline,logo_url,website_url,tags,status,scheduled_for,created_at,upvotes_count,comments_count,quality_score,featured,featured_at,editor_pick,never_feature,country,pricing_type,is_open_source,is_deleted,maker_id,worked_on_launch,maker:profiles!maker_id(id,username,full_name,avatar_url,headline,is_maker,is_verified)')
+          .in('id', missingProductIds);
 
-      if (Array.isArray(missingProducts)) {
-        missingProducts.forEach((p: any) => {
-          productMap.set(p.id, p as Product);
-        });
+        if (Array.isArray(missingProducts) && missingProducts.length > 0) {
+          if (typeof window !== 'undefined') setCachedData(missingKey, missingProducts);
+          setRedisCache(missingKey, missingProducts, 300).catch(() => { });
+          missingProducts.forEach((p: any) => {
+            productMap.set(p.id, p as Product);
+          });
+        }
+      } catch (err) {
+        console.error('Failed to fetch missing promoted products by ID:', err);
       }
-    } catch (err) {
-      console.error('Failed to fetch missing promoted products by ID:', err);
     }
   }
 
@@ -5878,7 +5737,7 @@ export async function getNotifications(userId?: string, limit = 20): Promise<Not
         if (typeof window !== 'undefined') {
           try {
             localStorage.setItem(`indihunt_notifications_${userId}`, JSON.stringify(mapped));
-          } catch (e) {}
+          } catch (e) { }
         }
         return mapped;
       }
@@ -6756,7 +6615,7 @@ export async function getTopHuntersData(timeframe: string = "all_time", existing
       });
       serverList.sort((a, b) => b.hunts_count - a.hunts_count || b.upvotes_count - a.upvotes_count);
       const top100 = serverList.slice(0, 100);
-      setRedisCache(cacheKey, top100, 300).catch(() => {});
+      setRedisCache(cacheKey, top100, 300).catch(() => { });
       return top100;
     }
   }
@@ -7876,7 +7735,7 @@ export async function getScheduledProductCounts(): Promise<Record<string, number
     if (res && res.success && res.data && typeof res.data === 'object') {
       return res.data;
     }
-  } catch {}
+  } catch { }
 
   // Fallback to locally cached products if offline or network fails
   if (typeof window !== 'undefined') {
@@ -7897,7 +7756,7 @@ export async function getScheduledProductCounts(): Promise<Record<string, number
         }
       });
       return counts;
-    } catch {}
+    } catch { }
   }
 
   return {};
@@ -7977,23 +7836,7 @@ export async function setPaymentGatewayConfig(updates: Partial<PaymentGatewayCon
  * 4. Quaternary: Created At date (descending)
  * 5. Final: ID alphabetical order (deterministic tie-breaker)
  */
-export function compareProductsForRanking(a: Product, b: Product): number {
-  if (a.id === b.id) return 0;
-  const upvotesDiff = (b.upvotes_count || 0) - (a.upvotes_count || 0);
-  if (upvotesDiff !== 0) return upvotesDiff;
-
-  const commentsDiff = (b.comments_count || 0) - (a.comments_count || 0);
-  if (commentsDiff !== 0) return commentsDiff;
-
-  const qualityDiff = (b.quality_score || 0) - (a.quality_score || 0);
-  if (qualityDiff !== 0) return qualityDiff;
-
-  const timeA = a.created_at ? new Date(a.created_at).getTime() : 0;
-  const timeB = b.created_at ? new Date(b.created_at).getTime() : 0;
-  if (timeB !== timeA) return timeB - timeA;
-
-  return (a.id || "").localeCompare(b.id || "");
-}
+export { compareProductsForRanking } from './ranking';
 
 export { calculateGravityScore, compareProductsByGravity } from "@/lib/gravityRanking";
 
@@ -8239,7 +8082,7 @@ export async function getUserUpvotedProductIds(userId: string): Promise<string[]
         .eq('user_id', userId)
         .limit(2000);
       if (data) return data.map(u => u.product_id);
-    } catch {}
+    } catch { }
   }
   return [];
 }
@@ -8418,80 +8261,6 @@ export function getCompanyLaunches(
   return Array.from(launchesMap.values());
 }
 
-export const getHomeProductsDirect = async (limit: number = 30): Promise<Product[]> => {
-  if (!supabase) return getCachedProducts();
-  try {
-    const { data, error } = await supabase
-      .from('products')
-      .select('id,name,tagline,logo_url,website_url,tags,status,scheduled_for,created_at,upvotes_count,comments_count,quality_score,featured,featured_at,editor_pick,never_feature,country,pricing_type,is_open_source,is_deleted,maker_id,worked_on_launch,maker:profiles!maker_id(id,username,full_name,avatar_url,headline,is_maker,is_verified)')
-      .eq('is_deleted', false)
-      .order('created_at', { ascending: false })
-      .limit(limit);
-
-    if (error || !data || data.length === 0) {
-      return getCachedProducts();
-    }
-
-    const now = new Date();
-    return data.map((p: any) =>
-      p.status === 'scheduled' && p.scheduled_for && new Date(p.scheduled_for) <= now
-        ? { ...p, status: 'live' }
-        : p
-    ) as Product[];
-  } catch {
-    return getCachedProducts();
-  }
-};
-
-export const getHomeThreadsDirect = async (limit: number = 10): Promise<Thread[]> => {
-  if (!supabase) return getCachedThreads();
-  try {
-    const { data, error } = await supabase
-      .from('threads')
-      .select('id,title,body,user_id,upvotes_count,comments_count,category,created_at,product_id,user:profiles(id,username,full_name,avatar_url,is_maker,is_verified)')
-      .order('created_at', { ascending: false })
-      .limit(limit);
-
-    if (error || !data || data.length === 0) {
-      return getCachedThreads();
-    }
-
-    return data.map((t: any) => ({
-      ...t,
-      user: Array.isArray(t.user) ? t.user[0] : t.user,
-    })) as Thread[];
-  } catch {
-    return getCachedThreads();
-  }
-};
-
-export const getHomeBillboardsDirect = async (): Promise<BillboardAd[]> => {
-  if (supabase) {
-    try {
-      const { data, error } = await supabase
-        .from('billboard_ads')
-        .select(BILLBOARD_COLS)
-        .eq('is_active', true)
-        .order('created_at', { ascending: false });
-      if (!error && data && data.length > 0) {
-        return data as BillboardAd[];
-      }
-    } catch {}
-  }
-
-  if (typeof window !== 'undefined') {
-    try {
-      const cached = localStorage.getItem('indihunt_billboards');
-      if (cached) {
-        let ads: BillboardAd[] = JSON.parse(cached);
-        ads = ads.filter(a => a.is_active);
-        if (ads.length > 0) return ads;
-      }
-    } catch {}
-  }
-
-  return DEFAULT_BILLBOARDS;
-};
 
 export interface UserBootstrapData {
   profile: Profile | null;
@@ -8522,159 +8291,5 @@ export async function getUserBootstrap(userId: string): Promise<UserBootstrapDat
     profile: profile || null,
     upvoteIds: upvoteIds || [],
     notifCount: 0,
-  };
-}
-
-/**
- * Calculates a product's rank directly on the database/server side
- * WITHOUT fetching 300 products into memory.
- * Uses targeted date cohort count queries and fetches only similar products by tag.
- */
-export async function getProductRankServerDirect(targetProduct: Product): Promise<{
-  rankDetails: ProductRankDetails;
-  similarProducts: Product[];
-}> {
-  if (!targetProduct) {
-    return {
-      rankDetails: {
-        rank: null,
-        rankLabel: "Day Rank",
-        isTopHunt: false,
-        cohortProducts: [],
-        prevProd: null,
-        nextProd: null,
-      },
-      similarProducts: [],
-    };
-  }
-
-  const now = new Date();
-  const startOfToday = getISTStartOfDay(now);
-  const startOfYesterday = new Date(startOfToday.getTime() - 24 * 60 * 60 * 1000);
-  const oneWeekAgo = new Date(startOfToday.getTime() - 7 * 24 * 60 * 60 * 1000);
-  const oneMonthAgo = new Date(startOfToday.getTime() - 30 * 24 * 60 * 60 * 1000);
-
-  const isScheduled = !!(
-    targetProduct.status === "scheduled" &&
-    targetProduct.scheduled_for &&
-    new Date(targetProduct.scheduled_for) > now
-  );
-  const targetLaunchDate = targetProduct.scheduled_for
-    ? new Date(targetProduct.scheduled_for)
-    : new Date(targetProduct.created_at);
-
-  let rankLabel = "Day Rank";
-  let cohortStart: Date | null = null;
-  let cohortEnd: Date | null = null;
-
-  if (isScheduled) {
-    rankLabel = "Upcoming";
-  } else if (targetLaunchDate >= startOfToday) {
-    rankLabel = "Day Rank";
-    cohortStart = startOfToday;
-    cohortEnd = null; // up to now
-  } else if (targetLaunchDate >= startOfYesterday && targetLaunchDate < startOfToday) {
-    rankLabel = "Day Rank";
-    cohortStart = startOfYesterday;
-    cohortEnd = startOfToday;
-  } else if (targetLaunchDate >= oneWeekAgo && targetLaunchDate < startOfYesterday) {
-    rankLabel = "Week Rank";
-    cohortStart = oneWeekAgo;
-    cohortEnd = startOfYesterday;
-  } else if (targetLaunchDate >= oneMonthAgo && targetLaunchDate < oneWeekAgo) {
-    rankLabel = "Month Rank";
-    cohortStart = oneMonthAgo;
-    cohortEnd = oneWeekAgo;
-  } else {
-    rankLabel = "All-Time";
-  }
-
-  // 1. Fetch only the products in the exact target cohort (typically 5 to 20 products, NOT 300!)
-  let cohortProducts: Product[] = [];
-  let similarProducts: Product[] = [];
-
-  if (supabase) {
-    let cohortQuery = supabase
-      .from("products")
-      .select(
-        "id, name, tagline, logo_url, website_url, tags, status, scheduled_for, created_at, upvotes_count, comments_count, quality_score, featured, country, pricing_type, is_open_source, is_deleted, maker_id, worked_on_launch, maker:profiles!maker_id(id, username, full_name, avatar_url, headline, is_maker, is_verified)"
-      )
-      .eq("is_deleted", false);
-
-    if (isScheduled) {
-      cohortQuery = cohortQuery
-        .eq("status", "scheduled")
-        .gt("scheduled_for", now.toISOString())
-        .order("scheduled_for", { ascending: true })
-        .limit(25);
-    } else if (cohortStart && cohortEnd) {
-      cohortQuery = cohortQuery
-        .gte("created_at", cohortStart.toISOString())
-        .lt("created_at", cohortEnd.toISOString())
-        .order("upvotes_count", { ascending: false })
-        .limit(30);
-    } else if (cohortStart) {
-      cohortQuery = cohortQuery
-        .gte("created_at", cohortStart.toISOString())
-        .order("upvotes_count", { ascending: false })
-        .limit(30);
-    } else {
-      cohortQuery = cohortQuery
-        .order("upvotes_count", { ascending: false })
-        .limit(20);
-    }
-
-    const primaryTag = Array.isArray(targetProduct.tags) && targetProduct.tags.length > 0
-      ? targetProduct.tags[0]
-      : targetProduct.category;
-
-    const [cohortRes, simRes] = await Promise.all([
-      Promise.resolve(cohortQuery).catch((e) => {
-        console.warn("[getProductRankServerDirect] Cohort query failed:", e);
-        return { data: null };
-      }),
-      primaryTag
-        ? Promise.resolve(
-            supabase
-              .from("products")
-              .select("id, name, tagline, logo_url, tags, upvotes_count")
-              .eq("is_deleted", false)
-              .contains("tags", [primaryTag])
-              .neq("id", targetProduct.id)
-              .order("upvotes_count", { ascending: false })
-              .limit(3)
-          ).catch(() => ({ data: null }))
-        : Promise.resolve({ data: null }),
-    ]);
-
-    if (cohortRes?.data && cohortRes.data.length > 0) {
-      cohortProducts = (cohortRes.data as unknown) as Product[];
-    }
-    if (simRes?.data && simRes.data.length > 0) {
-      similarProducts = (simRes.data as unknown) as Product[];
-    }
-  }
-
-  // Ensure targetProduct is in cohort
-  const pool = cohortProducts.some((p) => p.id === targetProduct.id)
-    ? cohortProducts
-    : [targetProduct, ...cohortProducts];
-
-  // Sort cohort deterministically
-  pool.sort(compareProductsForRanking);
-  const rankIdx = pool.findIndex((p) => p.id === targetProduct.id);
-  const rank = rankIdx !== -1 ? rankIdx + 1 : 1;
-  const isTopHunt = rank === 1 && rankLabel === "Day Rank";
-
-  return {
-    rankDetails: {
-      rank,
-      rankLabel,
-      isTopHunt,
-      cohortProducts: pool,
-      prevProd: rankIdx > 0 ? pool[rankIdx - 1] : null,
-      nextProd: rankIdx >= 0 && rankIdx < pool.length - 1 ? pool[rankIdx + 1] : null,
-    },
-    similarProducts,
   };
 }

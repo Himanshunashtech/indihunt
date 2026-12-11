@@ -3,13 +3,14 @@ import { createServerSupabaseClient } from '@/lib/supabase/server';
 import { getCachedData, setCachedData, invalidateCache, invalidateCachePattern } from '@/lib/redis';
 import { cached, bumpFeedVersion } from '@/lib/cache';
 import { apiSuccessSecure, apiFailure, PUBLIC_CACHE_HEADERS } from '@/lib/api/response';
-import { checkContentViolation, getProductSlug } from '@/lib/supabase';
+import { getProductSlug } from '@/lib/slug';
+import { matchEdgeCache, putEdgeCache } from '@/lib/edge-cache';
 
 export const dynamic = 'force-dynamic';
 
 const UUID_RE = /^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/i;
 const DETAIL_COLUMNS =
-  'id, name, slug, previous_slugs, tagline, description, website_url, logo_url, screenshots, twitter_url, facebook_url, instagram_url, linkedin_url, medium_url, github_url, video_url, demo_url, additional_urls, show_pre_launch, worked_on_launch, funding_type, status, scheduled_for, pricing_type, promo_offer, promo_code, promo_expiry, country, is_open_source, is_student_project, school, tags, shoutout_names, shoutout_notes, shoutout_logos, upvotes_count, comments_count, quality_score, engagement_score, featured, is_deleted, maker_id, makers, created_at, updated_at, maker:profiles!maker_id(id, username, full_name, avatar_url, bio, headline, website, twitter_url, karma_points, streak_count, is_maker)';
+  '*, maker:profiles!maker_id(id, username, full_name, avatar_url, bio, headline, website, twitter_url, karma_points, streak_count, is_maker)';
 
 const ALLOWED = [
   'name', 'tagline', 'description', 'website_url', 'logo_url', 'screenshots',
@@ -17,7 +18,7 @@ const ALLOWED = [
   'github_url', 'video_url', 'show_pre_launch', 'worked_on_launch', 'funding_type',
   'status', 'scheduled_for', 'pricing_type', 'promo_offer', 'promo_code',
   'promo_expiry', 'country', 'is_open_source', 'is_student_project', 'tags',
-  'shoutout_names', 'shoutout_notes', 'shoutout_logos'
+  'shoutout_names', 'shoutout_notes'
 ];
 
 async function fetchProductByKey(key: string) {
@@ -111,6 +112,9 @@ async function fetchProductByKey(key: string) {
 
 export async function GET(request: NextRequest, { params }: { params: Promise<{ id: string }> }) {
   try {
+    const edgeHit = await matchEdgeCache(request);
+    if (edgeHit) return edgeHit;
+
     const { id } = await params;
     const userId = new URL(request.url).searchParams.get('userId');
     const key = decodeURIComponent(id).toLowerCase().trim();
@@ -140,7 +144,8 @@ export async function GET(request: NextRequest, { params }: { params: Promise<{ 
       }
     }
 
-    return apiSuccessSecure({ ...product, has_upvoted: hasUpvoted }, 200, userId ? undefined : PUBLIC_CACHE_HEADERS);
+    const resp = apiSuccessSecure({ ...product, has_upvoted: hasUpvoted }, 200, userId ? undefined : PUBLIC_CACHE_HEADERS);
+    return userId ? resp : putEdgeCache(request, resp, 120);
   } catch (error: any) {
     return apiFailure(error?.message || 'Failed to fetch product', 500);
   }
@@ -177,6 +182,9 @@ async function handleUpdate(
   params: Promise<{ id: string }>
 ) {
   try {
+    const edgeHit = await matchEdgeCache(request);
+    if (edgeHit) return edgeHit;
+
     const { id } = await params;
     const supabase = await createServerSupabaseClient();
     const { data: { user }, error: authErr } = await supabase.auth.getUser();
@@ -189,6 +197,7 @@ async function handleUpdate(
 
     const body = await request.json().catch(() => ({}));
 
+    const { checkContentViolation } = await import('@/lib/supabase');
     if (body.name) {
       const v = checkContentViolation(body.name);
       if (v.hasViolation) return apiFailure(v.message || 'Content violation in product name', 400);
@@ -202,7 +211,32 @@ async function handleUpdate(
       if (v.hasViolation) return apiFailure(v.message || 'Content violation in description', 400);
     }
 
+    const { data: callerProfile } = await supabase
+      .from('profiles')
+      .select('role')
+      .eq('id', user.id)
+      .maybeSingle();
+    const isAdmin = callerProfile?.role === 'admin';
+
     const patch = Object.fromEntries(Object.entries(body).filter(([k]) => ALLOWED.includes(k)));
+    if (!isAdmin) {
+      // Prevent makers from bypassing the launch queue by PATCHing status to 'live' or backdating scheduled_for
+      if (patch.status && patch.status !== 'draft' && patch.status !== 'scheduled') {
+        delete patch.status;
+      }
+      if (patch.scheduled_for !== undefined) {
+        const IST_OFFSET_MS = 5.5 * 60 * 60 * 1000;
+        const istNow = new Date(Date.now() + IST_OFFSET_MS);
+        const tomorrowIst = new Date(
+          Date.UTC(istNow.getUTCFullYear(), istNow.getUTCMonth(), istNow.getUTCDate() + 1, 0, 0, 0) -
+            IST_OFFSET_MS
+        );
+        const requestedDate = new Date(String(patch.scheduled_for));
+        if (Number.isNaN(requestedDate.getTime()) || requestedDate < tomorrowIst) {
+          patch.scheduled_for = tomorrowIst.toISOString();
+        }
+      }
+    }
 
     const { data: updated, error } = await supabase
       .from('products')

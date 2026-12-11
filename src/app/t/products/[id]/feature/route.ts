@@ -3,7 +3,7 @@ import { createServerSupabaseClient } from '@/lib/supabase/server';
 import { apiSuccessSecure, apiFailure } from '@/lib/api/response';
 import { invalidateCache, invalidateCachePattern } from '@/lib/redis';
 import { bumpFeedVersion } from '@/lib/cache';
-import { getProductSlug } from '@/lib/supabase';
+import { getProductSlug } from '@/lib/slug';
 
 export const dynamic = 'force-dynamic';
 
